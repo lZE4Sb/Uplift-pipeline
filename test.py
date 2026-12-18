@@ -175,13 +175,13 @@ def test_base_models(cfg):
             ('regressor', y_cont_train, y_cont_val),
         ]:
             # без early stopping
-            model = build_base_model(c, base_model, role)
-            fit_base_model(c, model, base_model, X_train, y_tr)
+            model = build_base_model(c, role)
+            fit_base_model(c, model, X_train, y_tr)
             assert get_best_iteration(model, base_model) > 0
 
             # с early stopping (передаём eval_set)
-            model_es = build_base_model(c, base_model, role, early_stopping=True)
-            fit_base_model(c, model_es, base_model, X_train, y_tr, eval_set=(X_val, y_va))
+            model_es = build_base_model(c, role, early_stopping=True)
+            fit_base_model(c, model_es, X_train, y_tr, eval_set=(X_val, y_va))
             best_it = get_best_iteration(model_es, base_model)
             assert best_it > 0
         print(f'[ok] base models {base_model}: classifier/regressor fit (+early stopping)')

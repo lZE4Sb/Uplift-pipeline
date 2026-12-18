@@ -45,12 +45,13 @@ DEFAULT_EVAL_METRIC = {
 
 ##### MODEL BUILDING #####
 
-def build_base_model(cfg, base_model, role, early_stopping=False):
+def build_base_model(cfg, role, early_stopping=False):
     """Создать (но не обучить) базовый эстимейтор по конфигу.
 
+    Тип бустинга берём из ``cfg.model.base_model``.
+
     Args:
-        cfg: OmegaConf config с секцией ``base``.
-        base_model: 'lgbm' | 'xgb' | 'cat'.
+        cfg: OmegaConf config с секцией ``base`` и ``model.base_model``.
         role: 'classifier' | 'regressor'.
         early_stopping: для XGBoost early_stopping_rounds задаётся в
             конструкторе (особенность API XGBoost), поэтому пробрасываем флаг.
@@ -58,6 +59,7 @@ def build_base_model(cfg, base_model, role, early_stopping=False):
     Returns:
         Необученный sklearn-совместимый эстимейтор.
     """
+    base_model = cfg.model.base_model
     ModelClass = BASE_MODEL_CLASSES[(base_model, role)]
     params = copy.deepcopy(dict(cfg.base[base_model].params))
 
@@ -80,19 +82,22 @@ def build_base_model(cfg, base_model, role, early_stopping=False):
 
 ##### MODEL FITTING #####
 
-def fit_base_model(cfg, model, base_model, X, y, eval_set=None):
+def fit_base_model(cfg, model, X, y, eval_set=None):
     """Обучить базовую модель; при переданном eval_set включает early stopping.
+
+    Тип бустинга берём из ``cfg.model.base_model`` (должен совпадать с типом
+    ``model``).
 
     Args:
         cfg: OmegaConf config.
         model: эстимейтор, созданный :func:`build_base_model`.
-        base_model: 'lgbm' | 'xgb' | 'cat'.
         X, y: обучающие признаки и цель.
         eval_set: необязательная пара ``(X_val, y_val)`` для early stopping.
 
     Returns:
         Обученная модель.
     """
+    base_model = cfg.model.base_model
     fit_params = {}
 
     if eval_set is not None:

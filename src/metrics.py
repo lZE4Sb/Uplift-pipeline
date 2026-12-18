@@ -19,7 +19,13 @@ from sklift.metrics import qini_auc_score
 ##### METRIC FUNCTIONS #####
 
 def _qini(outcome, treatment, uplift):
-    """Qini coefficient (Area Under Qini Curve): больше = лучше."""
+    """Qini coefficient (Area Under Qini Curve): больше = лучше.
+
+    Обёртка нужна, потому что порядок аргументов у sklift-метрики иной:
+    здесь единый порядок ``(outcome, treatment, uplift)``, а
+    ``qini_auc_score`` ждёт ``(y_true, uplift, treatment)``. Поэтому
+    treatment и uplift здесь переставлены местами. Плюс приводим к float.
+    """
     return float(qini_auc_score(y_true=outcome, uplift=uplift, treatment=treatment))
 
 
@@ -75,7 +81,8 @@ def compute_metrics(outcome, treatment, uplift, metrics):
         kwargs = dict(spec.get('kwargs', {}))
         try:
             results[name] = float(spec['fn'](outcome, treatment, uplift, **kwargs))
-        except ValueError as e:
+        except Exception as e:
+            # сбой одной метрики не должен ронять весь CV-цикл
             print(f'[metric {name}] skipped: {e}')
             results[name] = float('nan')
     return results
