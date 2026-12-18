@@ -1,131 +1,55 @@
 ###########  ENVIRONMENT ##########
 
-general: 
-  seed : 42
-  debug: False # uses 10% of full data
+general:
+  seed: 42
+  debug: false            # true -> берём первые 10% строк датасета
 
-######### DATA PROCESSING ############
+#########  PATHS  ############
 
-paths: 
-  train_csv : ./data/train.csv
-  test_csv  : ./data/test.csv
+paths:
+  train_csv: ./data/train.csv
   output_dir: ./outputs
 
-data: 
-  id_col              : 'Id'
-  test_size           : 0.2
-  split_strategy      : kfold # kfold | train_val
-  stratify            : true
-  n_splits            : 5
-  val_size            : 0.2 # for train_val split
-  pipeline            : boosting     # linear | boosting
-  target_col          : SalePrice
-  log_transform_target: True
+#########  DATA  ############
+# Uplift-задача: есть treatment (воздействие) и outcome (отклик).
+# В v1 обе колонки бинарные; непрерывный outcome / мульти-рука добавим позже.
 
-######### MODEL CHOOSING ############
+data:
+  id_col: null                # имя id-колонки (напр. client_id); null = её нет
+  treatment_col: treatment    # колонка воздействия (0/1)
+  outcome_col: target         # колонка отклика (0/1)
+  test_size: 0.2              # доля отложенного теста; 0 = без теста
+  split_strategy: kfold       # kfold | train_val
+  n_splits: 5                 # число фолдов для kfold
+  val_size: 0.2               # доля val для train_val
+  stratify: true              # стратифицировать ли сплиты
+  # конкретные имена колонок (должны совпадать с treatment_col/outcome_col)
+  stratify_cols: [treatment, target]
+  pipeline: boosting          # в v1 поддерживается только boosting-препроцессинг
 
-model_type : boosting       # boosting | torch
-model_class: cat         # lgbm | xgb | cat | torch
-task_type  : regression  # regression | binary | multiclass 
+#########  MODEL  ############
+# learner     - тип аплифт-модели
+# base_model  - какой бустинг используется как базовый эстимейтор внутри learner'а
+# Параметры base estimator и learner'а добавляются на этапах 3-4.
 
-######### BOOSTING PARAMS ############
+model:
+  learner: t_learner          # t_learner | x_learner | class_transformation | causal_forest
+  base_model: lgbm            # lgbm | xgb | cat
 
-xgb:
-  params:
-    n_estimators: 789
-    learning_rate: 0.013168828211610042
-    random_state: 42
-    max_depth: 5
-    subsample: 0.6177799045312623
-    early_stopping_rounds: 30
-    eval_metric: rmse  # 'rmse' || 'logloss' | 'auc' || 'mlogloss' | 'merror'
-    colsample_bytree: 0.6065339319361418
-    min_child_weight: 9
-    reg_alpha: 0.0004089064658894887
-    reg_lambda: 3.8154642963457625e-06
-  fit_params:
-    verbose: 0
+#########  OPTIMISATION  ############
 
-lgbm:
-  params:
-    n_estimators: 866
-    learning_rate: 0.011584766351564527
-    random_state: 42
-    num_leaves: 25
-    bagging_freq: 1
-    max_depth: 6
-    subsample: 0.7540564384348005
-    colsample_bytree: 0.8473262013994561
-    reg_alpha: 2.9131506919475745e-05
-    reg_lambda: 2.758100606043917
-  callbacks:
-    es_rounds: 30
-    log_evaluation: 0
-  fit_params:
-    eval_metric: rmse   # 'rmse' | 'l2' (MSE) | 'l1' (MAE) | 'mape' || 'binary_logloss' | 'auc' | 'average_precision' || 'multi_logloss' | 'multi_error'
-    categorical_feature: auto
-
-cat:
-  params:
-    iterations: 538
-    learning_rate: 0.0696758847956708
-    random_seed: 42
-    depth: 7
-    l2_leaf_reg: 3.934565424774767
-    eval_metric: RMSE # 'RMSE' | 'MAE' | 'R2' || 'Logloss' | 'AUC' | 'CrossEntropy' | 'Accuracy' | 'Precision' | 'Recall' | 'F1' | 'PRAUC' || 'MultiClass' | 'Logloss'
-    nan_mode: Min
-    boosting_type        : 'Ordered'       # 'Ordered' | 'Plain' (learning optimisation params)
-    max_ctr_complexity   : 3        # number of combination of cat features, 1 - no combinations
-    one_hot_max_size     : 25         # number of values in cat features to going to one-hot, no CTR computation
-    allow_writing_files  : False   # don't write catboost_info on disc
-    thread_count         : -1  
-    bagging_temperature: 0.9623030606255761
-    random_strength: 2.6611129436754246
-  fit_params:
-    early_stopping_rounds: 30
-    verbose: 0
-
-
-######### TORCH PARAMS ########
-
-nn:
-  data:
-    batch_size: 128
-    num_workers: 0
-  model:
-    input_dim: 79
-    hidden_dim: 64
-    num_layers: 5
-    dropout: 0.06700197433372931
-    activation: relu  # relu | tanh
-    output_dim: 1
-  training:
-    optimizer: sgd  # adam | sgd | rmsprop
-    scheduler: cosine  # plateau | cosine | none
-    scheduler_factor: 0.5
-    scheduler_patience: 5
-    min_lr: 1.0e-06
-    loss: rmse  # mse | mae | rmse | crossentropy | bce
-    lr: 0.007740376066982463
-    weight_decay: 0.0020629975660095244
-    momentum: 0.9820068870771371
-    epochs: 99
-    patience: 25
-    device: cpu
-    verbose: 9999  # 9999 to stop notifications
-
-######### OPTIMISATION ############
-
-optuna: 
-  enabled   : True
-  n_trials  : 50
-  metric    : rmsle   # rmsle | rmse | mae | r2 | wape
-  timeout   : null      # sec, null = no limit
+optuna:
+  enabled: true
+  n_trials: 30
+  metric: qini                # имя метрики из реестра (этап 3)
+  timeout: null               # сек, null = без лимита
   save_study: true
 
-######### RESULTS ############
+#########  RESULTS  ############
+# Режим запуска: study = подбор Optuna, train = обучение финальной модели.
+# Итерации базовых моделей (early stopping) сохраняются в их конфиги (этапы 3-4).
+
 result:
-  num_iterations_strategy: median # mean | median
   mode:
-    study: True # optuna study
-    train: True # train full model
+    study: true
+    train: true
