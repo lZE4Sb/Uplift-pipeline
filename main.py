@@ -1,199 +1,195 @@
-"""Entry point: run Optuna hyperparameter search and/or final model training."""
+"""Entry point: Optuna hyperparameter search and/or final uplift model training.
 
+Схема запуска (по конфигу):
+    result.mode.study = true  -> Optuna: K-fold CV, objective = OOF Qini
+    result.mode.train = true  -> обучение финальной модели (с best-параметрами,
+                                 если study был, иначе с параметрами из конфига)
+                                 + оценка на отложенном тесте + сохранение.
+"""
+
+import os
 from datetime import datetime
 
+import joblib
 import mlflow
+import numpy as np
+import optuna
+import yaml
 from omegaconf import OmegaConf
 
+from src.boosting import merge_trial_params, suggest_base_params
 from src.data import (
     create_splits,
-    stateless_preprocessing,
     load_data,
     make_pipeline,
     make_test_split,
+    prepare_data_by_folds,
+    prepare_full_data,
 )
 from src.env import seed_everything
+from src.learners import build_learner, suggest_learner_params
+from src.metrics import (
+    compute_metrics,
+    get_direction,
+    get_metrics,
+    get_objective_metric,
+)
+
+
+##### CV CYCLE #####
+
+def run_cv(cfg, df, pipeline):
+    """K-fold CV: собрать out-of-fold (outcome, treatment, uplift).
+
+    На каждом фолде обучаем свежий лирнер на train-части и предсказываем
+    uplift на val-части. Затем по склеенным OOF-предсказаниям считаем метрику.
+    """
+    oof_outcome, oof_treatment, oof_uplift = [], [], []
+
+    for fold in range(cfg.data.n_splits):
+        X_tr, w_tr, y_tr, X_va, w_va, y_va = prepare_data_by_folds(
+            cfg, df, pipeline, fold)
+
+        learner = build_learner(cfg)
+        learner.fit(X_tr, w_tr, y_tr)
+        uplift = learner.predict(X_va)
+
+        oof_outcome.append(np.asarray(y_va).ravel())
+        oof_treatment.append(np.asarray(w_va).ravel())
+        oof_uplift.append(np.asarray(uplift).ravel())
+
+    return (
+        np.concatenate(oof_outcome),
+        np.concatenate(oof_treatment),
+        np.concatenate(oof_uplift),
+    )
+
+
+##### OPTUNA OBJECTIVE #####
+
+def objective(trial, base_cfg, df, pipeline):
+    """Optuna objective: подобрать base + learner параметры, вернуть OOF метрику."""
+    trial_params = {}
+    trial_params.update(suggest_base_params(trial, base_cfg))
+    trial_params.update(suggest_learner_params(trial, base_cfg))
+    cfg = merge_trial_params(base_cfg, trial_params)
+
+    with mlflow.start_run(run_name=f'trial_{trial.number}'):
+        mlflow.log_params(trial.params)
+
+        # сохраняем конфиг трейла
+        cfg_dict = OmegaConf.to_container(cfg, resolve=True)
+        yaml_str = yaml.dump(cfg_dict, sort_keys=False, default_flow_style=False)
+        mlflow.log_text(yaml_str, f'trial_{trial.number}_config.yaml')
+
+        oof_outcome, oof_treatment, oof_uplift = run_cv(cfg, df, pipeline)
+        metrics = compute_metrics(
+            oof_outcome, oof_treatment, oof_uplift, get_metrics(cfg))
+        obj_name, _ = get_objective_metric(cfg)
+        score = metrics[obj_name]
+
+        mlflow.log_metrics({f'oof_{k}': v for k, v in metrics.items()})
+
+    return score
+
+
+##### SAVING #####
+
+def save_learner(cfg, learner):
+    """Сохранить обученный лирнер целиком (joblib) и залогировать в MLflow."""
+    model_dir = os.path.join(cfg.paths.output_dir, 'models')
+    os.makedirs(model_dir, exist_ok=True)
+    model_path = os.path.join(model_dir, f'{cfg.model.learner}.pkl')
+    joblib.dump(learner, model_path)
+    mlflow.log_artifact(model_path)
+    print(f'Learner saved: {model_path}')
+
+
+##### MAIN #####
 
 def main():
-    """Run Optuna study and/or final training based on the loaded config."""
     cfg = OmegaConf.load('config.yaml')
+    seed_everything(cfg.general.seed)
 
-    ### IMPORTS BY MODEL TYPE ###
+    # --- DATA PREPARATION ---
+    df = load_data(cfg)
+    df, test = make_test_split(cfg, df)
+    pipeline = make_pipeline(cfg, df)
+    df = create_splits(cfg, df)
 
-    if cfg.model_type == 'torch':
-        from src.nn import (
-        create_dataloaders,
-        MLP,
-        create_optimizer,
-        create_loss_fn,
-        run_optuna_study,
-        prepare_full_data,
-        train_final_nn,
-        final_evaluation,
-        evaluate_fold_ensemble,
-        save_model
+    best_cfg = cfg
+
+    # --- OPTUNA STUDY ---
+    study_ran = cfg.result.mode.study and cfg.optuna.enabled
+    if study_ran:
+        experiment_name = (
+            f"optuna_study_{cfg.model.learner}_"
+            f"{datetime.now().strftime('%d%m%Y_%H%M')}"
         )
-    elif cfg.model_type == 'boosting':
-        from src.boosting import (
-        prepare_cat_columns,
-        run_optuna_study,
-        prepare_full_data,
-        train_full_boosting,
-        final_evaluation,
-        evaluate_fold_ensemble,
-        save_boosting_model,
-        )
-
-    fold_models = None  # populated by the study run when strategy == 'folds'
-
-    ### OPTUNA STUDY START ###
-
-    # BOOSTING #
-
-    if cfg.result.mode.study is True and cfg.model_type == 'boosting':
-        # DATA PREPARATION
-        df = load_data(cfg)
-        df = stateless_preprocessing(df)
-        df, test = make_test_split(cfg, df)
-        pipeline = make_pipeline(cfg, df)
-        df = create_splits(cfg, df) 
-        df, cat_features = prepare_cat_columns(df)
-
-        # OPTUNA STUDY BOOSTING RUN
-        experiment_name = f"optuna_study_{cfg.model_class}_{datetime.now().strftime('%d%m%Y_%H%M')}"
         mlflow.set_experiment(experiment_name)
 
-        best_cfg, num_trees, fold_models = run_optuna_study(cfg, df, pipeline, experiment_name, cat_features, show_plots=False)
-        if fold_models is not None:
-            print(f'Ensemble mode: {len(fold_models)} fold models from best trial saved')
+        study = optuna.create_study(
+            study_name=experiment_name,
+            direction=get_direction(cfg),
+            sampler=optuna.samplers.TPESampler(seed=cfg.general.seed),
+        )
+        study.optimize(
+            lambda trial: objective(trial, cfg, df, pipeline),
+            n_trials=cfg.optuna.n_trials,
+            timeout=cfg.optuna.timeout,
+            show_progress_bar=True,
+        )
+
+        with mlflow.start_run(run_name='study_summary'):
+            mlflow.log_params(study.best_params)
+            mlflow.log_metric('best_value', study.best_value)
+            mlflow.log_metric('best_trial', study.best_trial.number)
+
+            if cfg.optuna.save_study:
+                study_dir = os.path.join(cfg.paths.output_dir, 'studies')
+                os.makedirs(study_dir, exist_ok=True)
+                joblib.dump(
+                    study, os.path.join(study_dir, f'{experiment_name}.pkl'))
+
+        # финальный конфиг = базовый + лучшие параметры Optuna
+        best_cfg = merge_trial_params(cfg, study.best_params)
+        print(f'Best value: {study.best_value:.5f}')
+        print(f'Best params: {study.best_params}')
+    elif cfg.result.mode.study and not cfg.optuna.enabled:
+        print('Optuna study disabled in config')
+
+    # --- FINAL TRAINING ---
+    if cfg.result.mode.train:
+        # если study не запускался - заводим отдельный MLflow-эксперимент под train
+        if not study_ran:
+            experiment_name = (
+                f"train_{cfg.model.learner}_"
+                f"{datetime.now().strftime('%d%m%Y_%H%M')}"
+            )
+            mlflow.set_experiment(experiment_name)
+
+        # полные train-данные (и test, если отложен)
+        if test is not None:
+            X_train, w_train, y_train, X_test, w_test, y_test = prepare_full_data(
+                cfg, df, pipeline, test)
         else:
-            print(f'Best trial numbers of trees by folds: {num_trees}')
+            X_train, w_train, y_train = prepare_full_data(cfg, df, pipeline)
+            X_test = w_test = y_test = None
 
-    # TORCH #
+        learner = build_learner(best_cfg)
+        learner.fit(X_train, w_train, y_train)
 
-    elif cfg.result.mode.study is True and cfg.model_type == 'torch':
-        # DATA PREPARATION    
-        df = load_data(cfg)
-        df = stateless_preprocessing(df)
-        df, test = make_test_split(cfg, df)
-        pipeline = make_pipeline(cfg, df)
-        df = create_splits(cfg, df)
+        with mlflow.start_run(run_name='final_model'):
+            if X_test is not None:
+                uplift_test = learner.predict(X_test)
+                test_metrics = compute_metrics(
+                    y_test, w_test, uplift_test, get_metrics(best_cfg))
+                mlflow.log_metrics(
+                    {f'test_{k}': v for k, v in test_metrics.items()})
+                print(f'Test metrics: {test_metrics}')
 
-        # OPTUNA STUDY NN RUN
-        experiment_name = f"optuna_study_{cfg.model_class}_{datetime.now().strftime('%d%m%Y_%H%M')}"
-        mlflow.set_experiment(experiment_name)
+            save_learner(best_cfg, learner)
 
-        best_cfg, best_num_epochs, fold_models = run_optuna_study(cfg, df, pipeline, experiment_name, show_plots=False)
-        if fold_models is not None:
-            print(f'Ensemble mode: {len(fold_models)} fold models from best trial saved')
-        else:
-            print(f'Best trial numbers of epochs by folds: {best_num_epochs}')
 
-    ### TRAINING MODEL RUN ###
-
-    if cfg.result.mode.study is False and cfg.result.mode.train is True:
-        best_cfg = cfg # uses default config for training
-        experiment_name = f"train_{cfg.model_class}_{datetime.now().strftime('%d%m%Y_%H%M')}"
-        mlflow.set_experiment(experiment_name) # creates mlflow experiment for full training. Else used experiment from Optuna study
-
-    # BOOSTING #
-    if cfg.result.mode.train is True and cfg.model_type == 'boosting':
-        
-        # DATA PREPARATION
-        df = load_data(cfg)
-        df = stateless_preprocessing(df)
-        df, test = make_test_split(cfg, df)
-
-        if cfg.result.num_iterations_strategy == 'folds':
-            # ensemble: average predictions of the fold models from the best trial
-            if fold_models is None:
-                raise ValueError(
-                    "num_iterations_strategy='folds' requires an Optuna study run "
-                    "(set result.mode.study: True) to produce fold models.")
-
-            X_test_raw, y_test = None, None
-            if test is not None:
-                test, _ = prepare_cat_columns(test)
-                X_test_raw = test.drop([cfg.data.target_col], axis=1)
-                y_test = test[cfg.data.target_col]
-
-            with mlflow.start_run(run_name="final_model_ensemble"):
-                if X_test_raw is not None:
-                    metrics = evaluate_fold_ensemble(fold_models, X_test_raw, y_test, cfg)
-                    print(metrics)
-        else:
-            # single full model (mean/median strategies)
-            pipeline = make_pipeline(cfg, df)
-            df, cat_features = prepare_cat_columns(df)
-
-            X_test, y_test = None, None
-
-            if test is not None:
-                test, _ = prepare_cat_columns(test)
-                X_train, y_train, X_test, y_test = prepare_full_data(cfg, df, pipeline, test)
-            else:
-                X_train, y_train = prepare_full_data(cfg, df, pipeline)
-
-            # TRAINING FULL BOOSTING MODEL
-            with mlflow.start_run(run_name="final_model"):
-                model = train_full_boosting(best_cfg, X_train, y_train, cat_features)
-                # evaluation
-                if X_test is not None:
-                    metrics = final_evaluation(cfg, model, X_test, y_test)
-                    print(metrics)
-                # save model
-                save_boosting_model(cfg, model)
-
-    # TORCH #
-    if cfg.result.mode.train is True and cfg.model_type == 'torch':
-
-        # DATA PREPARATION
-        df = load_data(cfg)
-        df = stateless_preprocessing(df)
-        df, test = make_test_split(cfg, df)
-
-        if cfg.result.num_iterations_strategy == 'folds':
-            # ensemble: average predictions of the fold models from the best trial
-            if fold_models is None:
-                raise ValueError(
-                    "num_iterations_strategy='folds' requires an Optuna study run "
-                    "(set result.mode.study: True) to produce fold models.")
-
-            X_test_raw, y_test = None, None
-            if test is not None:
-                X_test_raw = test.drop([cfg.data.target_col], axis=1)
-                y_test = test[cfg.data.target_col]
-
-            with mlflow.start_run(run_name="final_model_ensemble"):
-                if X_test_raw is not None:
-                    metrics = evaluate_fold_ensemble(fold_models, X_test_raw, y_test, cfg)
-                    print(metrics)
-        else:
-            # single full model (mean/median strategies)
-            pipeline = make_pipeline(cfg, df)
-
-            test_loader = None
-
-            if test is not None:
-                X_train, y_train, X_test, y_test = prepare_full_data(cfg, df, pipeline, test)
-                train_loader, test_loader = create_dataloaders(best_cfg, X_train, y_train, X_test, y_test)
-            else:
-                X_train, y_train = prepare_full_data(cfg, df, pipeline)
-                train_loader = create_dataloaders(best_cfg, X_train, y_train)
-
-            # MODEL PREPARATION
-            seed_everything(cfg.general.seed) # to initialize model weights the same way for each fold
-            model = MLP(**best_cfg.nn.model)
-            optimizer = create_optimizer(model, best_cfg)
-            loss_fn = create_loss_fn(best_cfg)
-
-            # FULL TRAINING
-            with mlflow.start_run(run_name="final_model"):
-                model, train_losses = train_final_nn(model, train_loader, optimizer, loss_fn, best_cfg)
-                if test_loader is not None:
-                    metrics = final_evaluation(best_cfg, model, test_loader)
-                    print(metrics)
-                save_model(model)
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

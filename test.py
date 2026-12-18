@@ -29,6 +29,7 @@ from src.data import (
     prepare_data_by_folds,
     prepare_full_data,
 )
+from src.learners import build_learner, suggest_learner_params
 from src.metrics import (
     compute_metrics,
     get_direction,
@@ -214,6 +215,80 @@ def test_suggest_base_params(cfg):
     print('[ok] suggest_base_params namespaced and mergeable into config')
 
 
+##### LEARNER TESTS #####
+
+def test_learners(cfg):
+    """Все 4 лирнера: fit/predict -> конечный uplift, Qini считается."""
+    X, treatment, outcome = make_synthetic_uplift()
+
+    for learner_name in ['t_learner', 'x_learner', 'class_transformation', 'causal_forest']:
+        c = _copy_cfg(cfg)
+        c.model.learner = learner_name
+
+        # ускоряем тест: маленькие модели
+        if c.model.base_model == 'lgbm':
+            c.base.lgbm.params.n_estimators = 30
+        if learner_name == 'causal_forest':
+            c.learner.causal_forest.params.n_estimators = 20
+
+        learner = build_learner(c)
+        learner.fit(X[400:], treatment[400:], outcome[400:])
+        uplift = learner.predict(X[:400])
+
+        assert uplift.shape == (400,), uplift.shape
+        assert np.all(np.isfinite(uplift))
+
+        m = compute_metrics(outcome[:400], treatment[:400], uplift, get_metrics(c))
+        assert 'qini' in m and np.isfinite(m['qini']), m
+        print(f"[ok] learner {learner_name}: qini={m['qini']:.4f}")
+
+
+def test_suggest_learner_params(cfg):
+    """causal_forest даёт learner.* параметры, остальные лирнеры - пусто."""
+    import optuna
+
+    c = _copy_cfg(cfg)
+    c.model.learner = 'causal_forest'
+    study = optuna.create_study(direction='maximize')
+    study.optimize(lambda t: (suggest_learner_params(t, c), 0.0)[1], n_trials=1)
+    best = study.best_params
+    prefix = 'learner.causal_forest.params.'
+    assert all(k.startswith(prefix) for k in best), best.keys()
+    merged = merge_trial_params(c, best)
+    assert merged.learner.causal_forest.params.n_estimators == best[prefix + 'n_estimators']
+
+    for learner_name in ['t_learner', 'x_learner', 'class_transformation']:
+        c2 = _copy_cfg(cfg)
+        c2.model.learner = learner_name
+        got = {}
+        study2 = optuna.create_study(direction='maximize')
+        study2.optimize(
+            lambda t, c2=c2, got=got: (got.update(suggest_learner_params(t, c2)), 0.0)[1],
+            n_trials=1,
+        )
+        assert got == {}, f'{learner_name}: {got}'
+    print('[ok] suggest_learner_params: causal_forest namespaced, others empty')
+
+
+def test_objective(cfg, df):
+    """Один trial Optuna objective возвращает конечный Qini."""
+    import optuna
+    from main import objective
+
+    c = _copy_cfg(cfg)
+    c.model.learner = 't_learner'
+    c.data.n_splits = 2
+    if c.model.base_model == 'lgbm':
+        c.base.lgbm.params.n_estimators = 30
+    df_s = create_splits(c, df)
+    pipeline = make_pipeline(c, df_s)
+
+    study = optuna.create_study(direction='maximize')
+    study.optimize(lambda t: objective(t, c, df_s, pipeline), n_trials=1)
+    assert np.isfinite(study.best_value)
+    print(f'[ok] objective (1 trial): qini={study.best_value:.4f}')
+
+
 def main():
     cfg = OmegaConf.load('config.yaml')
     df = make_synthetic_df()
@@ -226,8 +301,11 @@ def main():
     test_metrics(cfg)
     test_base_models(cfg)
     test_suggest_base_params(cfg)
+    test_learners(cfg)
+    test_suggest_learner_params(cfg)
+    test_objective(cfg, df)
 
-    print('\nStage 3 smoke test passed.')
+    print('\nStage 4 smoke test passed.')
 
 
 if __name__ == '__main__':

@@ -79,6 +79,20 @@ base:
       random_seed: 42
       allow_writing_files: false
 
+#########  LEARNERS  ############
+# Собственные параметры лирнеров (независимо от base estimator).
+# T / X / ClassTransformation своих параметров не имеют - сюда пишем только
+# параметры CausalForestDML. Значения совпадают с дефолтами econml.
+
+learner:
+  causal_forest:
+    params:
+      n_estimators: 100
+      max_depth: null        # null = без ограничения
+      min_samples_leaf: 5
+      max_samples: 0.45
+      cv: 2
+
 #########  OPTIMISATION  ############
 
 optuna:
@@ -90,7 +104,8 @@ optuna:
 
 #########  RESULTS  ############
 # Режим запуска: study = подбор Optuna, train = обучение финальной модели.
-# Итерации базовых моделей (early stopping) сохраняются в их конфиги (этапы 3-4).
+# В v1 базовые модели обучаются с фиксированным n_estimators/iterations из конфига;
+# отбор числа итераций по Qini (early stopping) добавим отдельным этапом.
 
 result:
   mode:
