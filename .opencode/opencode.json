@@ -1,0 +1,8 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "edit", "resource": "config.yaml", "effect": "ask" },
+    { "action": "edit", "resource": "data/**", "effect": "ask" },
+    { "action": "edit", "resource": "outputs/**", "effect": "ask" }
+  ]
+}

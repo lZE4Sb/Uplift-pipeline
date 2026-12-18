@@ -1,0 +1,28 @@
+outputs/
+mlflow.db
+mlruns/
+mlartifacts/
+
+*.bin
+*.cbm
+*.json
+*.pth
+*.pkl
+*.bat
+
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+env/
+.idea/
+.vscode/
+
+.ipynb_checkpoints/
+
+# raw data
+data/
+
+# track OpenCode config despite *.json
+!.opencode/opencode.json
