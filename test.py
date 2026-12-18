@@ -1,19 +1,27 @@
-"""Data-layer smoke test for the uplift pipeline.
+"""Smoke test: data layer + uplift metrics + base estimators.
 
 Запуск:  C:\\Users\\user\\.conda\\envs\\uplift_env\\python.exe -m test
 
 Проверяет:
-  - config.yaml читается через OmegaConf;
-  - синтетика -> split/fold -> в каждом фолде есть все сочетания treatment/outcome;
-  - X не содержит treatment/outcome (нет утечки);
-  - разреженная стратификация падает с понятной ошибкой;
-  - prepare_full_data возвращает корректные формы.
+  1) config.yaml читается OmegaConf;
+  2) слой данных: сплиты, отсутствие утечки treatment/outcome, разреженная стратификация;
+  3) реестр uplift-метрик: Qini и направление Optuna;
+  4) базовые эстимейторы: build/fit/get_best_iteration для classifier и regressor
+     (lgbm/xgb/cat), с early stopping и без;
+  5) пространство параметров Optuna и мёрж в конфиг.
 """
 
 import numpy as np
 import pandas as pd
 from omegaconf import OmegaConf
 
+from src.boosting import (
+    build_base_model,
+    fit_base_model,
+    get_best_iteration,
+    merge_trial_params,
+    suggest_base_params,
+)
 from src.data import (
     create_splits,
     make_pipeline,
@@ -21,14 +29,21 @@ from src.data import (
     prepare_data_by_folds,
     prepare_full_data,
 )
+from src.metrics import (
+    compute_metrics,
+    get_direction,
+    get_metrics,
+    get_objective_metric,
+)
 
+
+##### SYNTHETIC DATA #####
 
 def make_synthetic_uplift(n=2000, n_features=8, seed=42, n_treatments=2):
-    """Синтетический uplift-датасет: бинарный outcome, treatment с n_treatments руками."""
+    """Синтетический uplift: бинарный outcome, treatment с n_treatments руками."""
     rng = np.random.default_rng(seed)
     X = rng.normal(size=(n, n_features))
 
-    # Небольшой положительный эффект только для части наблюдений
     treatment = rng.integers(0, n_treatments, size=n)
     base = 1.0 / (1.0 + np.exp(-(X[:, 0] + X[:, 1])))
     effect = 0.3 * (X[:, 2] > 0)
@@ -39,10 +54,9 @@ def make_synthetic_uplift(n=2000, n_features=8, seed=42, n_treatments=2):
 
 
 def make_synthetic_df(n=2000, seed=42):
-    """Синтетика в виде DataFrame: числовые + категориальный признак + treatment/target."""
+    """Синтетика в DataFrame: числовые + категориальный признак + treatment/target."""
     X, treatment, outcome = make_synthetic_uplift(n=n, seed=seed)
     df = pd.DataFrame(X, columns=[f'f{i}' for i in range(X.shape[1])])
-    # Добавляем категориальный признак, чтобы проверить OrdinalEncoder в make_pipeline
     rng = np.random.default_rng(seed)
     df['cat'] = rng.choice(['a', 'b', 'c'], size=n)
     df['treatment'] = treatment
@@ -50,8 +64,14 @@ def make_synthetic_df(n=2000, seed=42):
     return df
 
 
+def _copy_cfg(cfg):
+    """Глубокая копия конфига (чтобы тесты не меняли общий cfg)."""
+    return OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
+
+
+##### DATA LAYER TESTS #####
+
 def test_config_loads():
-    """config.yaml должен читаться OmegaConf без ошибок."""
     cfg = OmegaConf.load('config.yaml')
     assert cfg.data.treatment_col == 'treatment'
     assert cfg.data.outcome_col == 'target'
@@ -61,30 +81,25 @@ def test_config_loads():
 def test_kfold_splits(cfg, df):
     """Каждый фолд должен содержать оба treatment и оба outcome."""
     df = create_splits(cfg, df)
-    assert set(df['fold'].unique()) == set(range(cfg.data.n_splits)), df['fold'].unique()
+    assert set(df['fold'].unique()) == set(range(cfg.data.n_splits))
 
     for fold in range(cfg.data.n_splits):
         part = df[df['fold'] == fold]
         combos = set(zip(part['treatment'], part['target']))
-        assert combos == {(0, 0), (0, 1), (1, 0), (1, 1)}, (
-            f'fold {fold} has combos {combos}'
-        )
+        assert combos == {(0, 0), (0, 1), (1, 0), (1, 1)}, f'fold {fold}: {combos}'
     print('[ok] kfold splits balanced by (treatment, outcome)')
 
 
 def test_no_leakage(cfg, df):
-    """X не должен содержать treatment/outcome; pipeline фитится на train."""
+    """X не должен содержать treatment/outcome; категориальные закодированы."""
     df = create_splits(cfg, df)
     pipeline = make_pipeline(cfg, df)
     X_tr, w_tr, y_tr, X_va, w_va, y_va = prepare_data_by_folds(cfg, df, pipeline, 0)
 
-    assert 'treatment' not in X_tr.columns
-    assert 'target' not in X_tr.columns
-    assert 'treatment' not in X_va.columns
-    assert 'target' not in X_va.columns
+    assert 'treatment' not in X_tr.columns and 'target' not in X_tr.columns
+    assert 'treatment' not in X_va.columns and 'target' not in X_va.columns
     assert len(X_tr) == len(w_tr) == len(y_tr)
     assert len(X_va) == len(w_va) == len(y_va)
-    # категориальный признак должен быть закодирован в числа
     assert pd.api.types.is_numeric_dtype(X_tr['cat'])
     print(f'[ok] no leakage: X_train shape={X_tr.shape}, X_val shape={X_va.shape}')
 
@@ -92,7 +107,6 @@ def test_no_leakage(cfg, df):
 def test_sparse_stratification(cfg, df):
     """Слишком редкое сочетание treatment/outcome -> ValueError."""
     sparse = df.copy()
-    # Оставляем ровно одно наблюдение с (treatment=1, target=1), остальные обнуляем
     sparse['treatment'] = 0
     sparse['target'] = 0
     sparse.loc[0, 'treatment'] = 1
@@ -108,7 +122,6 @@ def test_sparse_stratification(cfg, df):
 
 
 def test_test_split_and_full_data(cfg, df):
-    """make_test_split и prepare_full_data дают корректные формы."""
     train_df, test_df = make_test_split(cfg, df)
     assert test_df is not None and 0 < len(test_df) < len(df)
 
@@ -120,6 +133,87 @@ def test_test_split_and_full_data(cfg, df):
     print(f'[ok] test split: train={X_tr.shape}, test={X_te.shape}')
 
 
+##### METRICS TESTS #####
+
+def test_metrics(cfg):
+    name, spec = get_objective_metric(cfg)
+    assert name == 'qini', name
+    assert get_direction(cfg) == 'maximize'
+
+    X, treatment, outcome = make_synthetic_uplift()
+    uplift = X[:, 2]  # прокси истинного эффекта (эффект задан условием f2 > 0)
+    metrics = compute_metrics(outcome, treatment, uplift, get_metrics(cfg))
+
+    assert 'qini' in metrics and np.isfinite(metrics['qini']), metrics
+    print(f"[ok] metrics: {name}={metrics['qini']:.4f}, direction={get_direction(cfg)}")
+
+
+##### BASE ESTIMATOR TESTS #####
+
+def test_base_models(cfg):
+    """build/fit/get_best_iteration для classifier и regressor, с ES и без."""
+    X, treatment, outcome = make_synthetic_uplift()
+    y_cont = 0.5 * X[:, 0] + outcome  # непрерывная цель для regressor-роли
+
+    # отдельные части для train/eval_set
+    X_train, X_val = X[400:], X[:400]
+    y_bin_train, y_bin_val = outcome[400:], outcome[:400]
+    y_cont_train, y_cont_val = y_cont[400:], y_cont[:400]
+
+    for base_model in ['lgbm', 'xgb', 'cat']:
+        c = _copy_cfg(cfg)
+        c.model.base_model = base_model
+        c.base.es_rounds = 5
+        # ускоряем тест: маленькое число итераций
+        if base_model == 'cat':
+            c.base.cat.params.iterations = 30
+        else:
+            c.base[base_model].params.n_estimators = 30
+
+        for role, y_tr, y_va in [
+            ('classifier', y_bin_train, y_bin_val),
+            ('regressor', y_cont_train, y_cont_val),
+        ]:
+            # без early stopping
+            model = build_base_model(c, base_model, role)
+            fit_base_model(c, model, base_model, X_train, y_tr)
+            assert get_best_iteration(model, base_model) > 0
+
+            # с early stopping (передаём eval_set)
+            model_es = build_base_model(c, base_model, role, early_stopping=True)
+            fit_base_model(c, model_es, base_model, X_train, y_tr, eval_set=(X_val, y_va))
+            best_it = get_best_iteration(model_es, base_model)
+            assert best_it > 0
+        print(f'[ok] base models {base_model}: classifier/regressor fit (+early stopping)')
+
+
+def test_suggest_base_params(cfg):
+    """Optuna-пространство именуется base.<model>.params.* и мёржится в конфиг."""
+    import optuna
+
+    for base_model in ['lgbm', 'xgb', 'cat']:
+        c = _copy_cfg(cfg)
+        c.model.base_model = base_model
+
+        study = optuna.create_study(direction='maximize')
+        study.optimize(
+            lambda trial: (suggest_base_params(trial, c), 0.0)[1],
+            n_trials=1,
+        )
+
+        best = study.best_params
+        prefix = f'base.{base_model}.params.'
+        assert all(k.startswith(prefix) for k in best), best.keys()
+        assert prefix + 'learning_rate' in best
+
+        merged = merge_trial_params(c, best)
+        assert (
+            merged.base[base_model].params.learning_rate
+            == best[prefix + 'learning_rate']
+        )
+    print('[ok] suggest_base_params namespaced and mergeable into config')
+
+
 def main():
     cfg = OmegaConf.load('config.yaml')
     df = make_synthetic_df()
@@ -129,8 +223,11 @@ def main():
     test_no_leakage(cfg, df)
     test_sparse_stratification(cfg, df)
     test_test_split_and_full_data(cfg, df)
+    test_metrics(cfg)
+    test_base_models(cfg)
+    test_suggest_base_params(cfg)
 
-    print('\nData-layer smoke test passed.')
+    print('\nStage 3 smoke test passed.')
 
 
 if __name__ == '__main__':

@@ -30,11 +30,51 @@ data:
 #########  MODEL  ############
 # learner     - тип аплифт-модели
 # base_model  - какой бустинг используется как базовый эстимейтор внутри learner'а
-# Параметры base estimator и learner'а добавляются на этапах 3-4.
 
 model:
   learner: t_learner          # t_learner | x_learner | class_transformation | causal_forest
   base_model: lgbm            # lgbm | xgb | cat
+
+#########  BASE ESTIMATORS  ############
+# Базовые бустинги, используемые ВНУТРИ learner'ов.
+# role (classifier/regressor) определяется кодом лирнера:
+#   classifier -> предсказывает вероятность отклика (predict_proba);
+#   regressor  -> предсказывает эффект (напр. cate-модели X-learner).
+# eval_metric подставляется автоматически по роли, если не задан явно.
+# es_rounds - early stopping rounds (когда при фите передан eval_set).
+
+base:
+  es_rounds: 30
+  lgbm:
+    params:
+      n_estimators: 500
+      learning_rate: 0.05
+      num_leaves: 31
+      colsample_bytree: 0.8
+      subsample: 0.8
+      subsample_freq: 1
+      reg_alpha: 0.0
+      reg_lambda: 1.0
+      random_state: 42
+  xgb:
+    params:
+      n_estimators: 500
+      learning_rate: 0.05
+      max_depth: 6
+      colsample_bytree: 0.8
+      subsample: 0.8
+      min_child_weight: 1
+      reg_alpha: 0.0
+      reg_lambda: 1.0
+      random_state: 42
+  cat:
+    params:
+      iterations: 500
+      learning_rate: 0.05
+      depth: 6
+      l2_leaf_reg: 3.0
+      random_seed: 42
+      allow_writing_files: false
 
 #########  OPTIMISATION  ############
 
