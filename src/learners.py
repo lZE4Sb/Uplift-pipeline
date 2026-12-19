@@ -202,6 +202,7 @@ def suggest_learner_params(trial, cfg):
         p + 'n_estimators': trial.suggest_int(p + 'n_estimators', 52, 300, step=4),
         p + 'max_depth': trial.suggest_int(p + 'max_depth', 3, 20),
         p + 'min_samples_leaf': trial.suggest_int(p + 'min_samples_leaf', 5, 50),
-        p + 'max_samples': trial.suggest_float(p + 'max_samples', 0.3, 0.8),
+        # при inference=True (дефолт econml) max_samples обязан быть в (0, 0.5]
+        p + 'max_samples': trial.suggest_float(p + 'max_samples', 0.3, 0.5),
         p + 'cv': trial.suggest_categorical(p + 'cv', [2, 3, 5]),
     }

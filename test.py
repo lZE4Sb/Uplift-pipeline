@@ -271,22 +271,30 @@ def test_suggest_learner_params(cfg):
 
 
 def test_objective(cfg, df):
-    """Один trial Optuna objective возвращает конечный Qini."""
+    """Один trial Optuna objective возвращает конечный Qini.
+
+    Проверяем и t_learner, и causal_forest: так ограничения на параметры
+    learner'а из Optuna-пространства ловятся в smoke-тесте.
+    """
     import optuna
     from main import objective
 
-    c = _copy_cfg(cfg)
-    c.model.learner = 't_learner'
-    c.data.n_splits = 2
-    if c.model.base_model == 'lgbm':
-        c.base.lgbm.params.n_estimators = 30
-    df_s = create_splits(c, df)
-    pipeline = make_pipeline(c, df_s)
+    for learner_name in ['t_learner', 'causal_forest']:
+        c = _copy_cfg(cfg)
+        c.model.learner = learner_name
+        c.data.n_splits = 2
+        if c.model.base_model == 'lgbm':
+            c.base.lgbm.params.n_estimators = 30
+        df_s = create_splits(c, df)
+        pipeline = make_pipeline(c, df_s)
 
-    study = optuna.create_study(direction='maximize')
-    study.optimize(lambda t: objective(t, c, df_s, pipeline), n_trials=1)
-    assert np.isfinite(study.best_value)
-    print(f'[ok] objective (1 trial): qini={study.best_value:.4f}')
+        study = optuna.create_study(direction='maximize')
+        study.optimize(
+            lambda t, c=c, df_s=df_s, pipeline=pipeline: objective(t, c, df_s, pipeline),
+            n_trials=1,
+        )
+        assert np.isfinite(study.best_value), learner_name
+        print(f'[ok] objective {learner_name} (1 trial): qini={study.best_value:.4f}')
 
 
 def main():

@@ -32,7 +32,7 @@ data:
 # base_model  - какой бустинг используется как базовый эстимейтор внутри learner'а
 
 model:
-  learner: t_learner          # t_learner | x_learner | class_transformation | causal_forest
+  learner: causal_forest          # t_learner | x_learner | class_transformation | causal_forest
   base_model: lgbm            # lgbm | xgb | cat
 
 #########  BASE ESTIMATORS  ############
@@ -91,14 +91,14 @@ learner:
       n_estimators: 100
       max_depth: null        # null = без ограничения
       min_samples_leaf: 5
-      max_samples: 0.45
+      max_samples: 0.45      # не выше 0.5 (ограничение inference=True у CausalForestDML)
       cv: 2
 
 #########  OPTIMISATION  ############
 
 optuna:
   enabled: true
-  n_trials: 30
+  n_trials: 5
   metric: qini                # имя метрики из реестра (этап 3)
   timeout: null               # сек, null = без лимита
   save_study: true
