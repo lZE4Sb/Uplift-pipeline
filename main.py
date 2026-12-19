@@ -120,8 +120,8 @@ def main():
     best_cfg = cfg
 
     # --- OPTUNA STUDY ---
-    study_ran = cfg.result.mode.study and cfg.optuna.enabled
-    if study_ran:
+    study_run = cfg.result.mode.study and cfg.optuna.enabled
+    if study_run:
         experiment_name = (
             f"optuna_study_{cfg.model.learner}_"
             f"{datetime.now().strftime('%d%m%Y_%H%M')}"
@@ -161,7 +161,7 @@ def main():
     # --- FINAL TRAINING ---
     if cfg.result.mode.train:
         # если study не запускался - заводим отдельный MLflow-эксперимент под train
-        if not study_ran:
+        if not study_run:
             experiment_name = (
                 f"train_{cfg.model.learner}_"
                 f"{datetime.now().strftime('%d%m%Y_%H%M')}"

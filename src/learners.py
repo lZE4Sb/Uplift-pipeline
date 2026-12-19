@@ -197,7 +197,9 @@ def suggest_learner_params(trial, cfg):
 
     p = 'learner.causal_forest.params.'
     return {
-        p + 'n_estimators': trial.suggest_int(p + 'n_estimators', 50, 300),
+        # n_estimators обязан быть кратен subforest_size (по умолчанию 4),
+        # иначе econml падает с ValueError.
+        p + 'n_estimators': trial.suggest_int(p + 'n_estimators', 52, 300, step=4),
         p + 'max_depth': trial.suggest_int(p + 'max_depth', 3, 20),
         p + 'min_samples_leaf': trial.suggest_int(p + 'min_samples_leaf', 5, 50),
         p + 'max_samples': trial.suggest_float(p + 'max_samples', 0.3, 0.8),
