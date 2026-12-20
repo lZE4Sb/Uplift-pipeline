@@ -140,6 +140,32 @@ C:\Users\user\.conda\envs\uplift_env\python.exe -m test
 
 ---
 
+### Инференс
+
+При финальном обучении сохраняется артефакт `outputs/models/{learner}.pkl` (и
+логируется в MLflow): `{'learner', 'pipeline', 'feature_order', 'cfg'}` — модель,
+обученный препроцессор, порядок колонок-признаков и конфиг.
+
+```python
+from src.predict import load_artifact, predict
+
+artifact = load_artifact('outputs/models/t_learner.pkl')
+scores = predict(artifact, new_features_df)   # DataFrame с колонками-признаками
+```
+
+CLI:
+
+```
+python -m src.predict --artifact outputs/models/t_learner.pkl --input new.csv --output pred.csv
+```
+
+На вход подаётся таблица признаков (те же колонки, что при обучении; порядок не
+важен — берётся из `feature_order`). Преобразования (ordinal/scale/impute) применяет
+сохранённый `pipeline`. Для нового сырого датасета признаки сначала готовит
+`src/feature_engineering.py` (отдельный датасет-специфичный шаг).
+
+---
+
 ### Конфиг (`config.yaml`)
 
 - `general`: `seed`, `debug` (true → берётся 10% данных).

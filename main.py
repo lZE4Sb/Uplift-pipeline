@@ -109,14 +109,24 @@ def objective(trial, base_cfg, df, pipeline):
 
 ##### SAVING #####
 
-def save_learner(cfg, learner):
-    """Сохранить обученный лирнер целиком (joblib) и залогировать в MLflow."""
+def save_learner(cfg, learner, pipeline, feature_order):
+    """Сохранить артефакт инференса (joblib) и залогировать в MLflow.
+
+    Артефакт — dict ``{'learner', 'pipeline', 'feature_order', 'cfg'}`` (модель,
+    обученный препроцессор, порядок фич-колонок, конфиг). См. ``src/predict.py``.
+    """
     model_dir = os.path.join(cfg.paths.output_dir, 'models')
     os.makedirs(model_dir, exist_ok=True)
     model_path = os.path.join(model_dir, f'{cfg.model.learner}.pkl')
-    joblib.dump(learner, model_path)
+    artifact = {
+        'learner': learner,
+        'pipeline': pipeline,
+        'feature_order': list(feature_order),
+        'cfg': OmegaConf.to_container(cfg, resolve=True),
+    }
+    joblib.dump(artifact, model_path)
     mlflow.log_artifact(model_path)
-    print(f'Learner saved: {model_path}')
+    print(f'Artifact saved: {model_path}')
 
 
 ##### PIPELINE RUN #####
@@ -155,6 +165,11 @@ def run_pipeline(cfg, df=None):
     if df is None:
         df = load_dataset(cfg)
     validate_data(cfg, df)
+    # сырые имена фич-колонок в нужном порядке (для артефакта инференса)
+    feature_order = [
+        c for c in df.columns
+        if c not in (cfg.data.treatment_col, cfg.data.outcome_col, 'fold')
+    ]
     df, test = make_test_split(cfg, df)
     pipeline = make_pipeline(cfg, df)
 
@@ -242,7 +257,7 @@ def run_pipeline(cfg, df=None):
                                    artifact_path='plots/test_qini_curve.png',
                                    name=cfg.model.learner)
 
-            save_learner(best_cfg, learner)
+            save_learner(best_cfg, learner, pipeline, feature_order)
 
     return {
         'learner': cfg.model.learner,

@@ -476,6 +476,45 @@ def test_continuous_objective(cfg):
     print(f'[ok] continuous objective (1 trial): uplift_at_10={study.best_value:.4f}')
 
 
+def test_inference(cfg):
+    """Сохранённый артефакт воспроизводит прогноз (порядок колонок + неизвестная категория)."""
+    import os
+    import tempfile
+    import mlflow
+    from main import save_learner
+    from src.predict import load_artifact, predict
+
+    c = _copy_cfg(cfg)
+    c.model.learner = 't_learner'
+    c.base.lgbm.params.n_estimators = 30
+    c.data.n_splits = 2
+    df = create_splits(c, make_synthetic_df(n=2000))
+
+    pipeline = make_pipeline(c, df)
+    X_tr, w_tr, y_tr, _, _, _ = prepare_data_by_folds(c, df, pipeline, 0)
+    learner = build_learner(c)
+    learner.fit(X_tr, w_tr, y_tr)
+
+    feature_cols = [col for col in df.columns if col not in ('treatment', 'target', 'fold')]
+    raw_val = df.loc[df['fold'] == 0, feature_cols].copy()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        c.paths.output_dir = tmp
+        with mlflow.start_run():
+            save_learner(c, learner, pipeline, feature_cols)
+        artifact = load_artifact(os.path.join(tmp, 'models', 't_learner.pkl'))
+
+    # модифицируем вход: неизвестная категория + переставленные колонки
+    raw_mod = raw_val.copy()
+    raw_mod['cat'] = raw_mod['cat'].astype(object)
+    raw_mod.iloc[0, raw_mod.columns.get_loc('cat')] = 'UNSEEN_CATEGORY'
+
+    expected = learner.predict(pipeline.transform(raw_mod))
+    got = predict(artifact, raw_mod[list(reversed(raw_mod.columns))])
+    assert np.allclose(got, expected), 'artifact predictions differ'
+    print('[ok] inference: saved artifact reproduces predictions')
+
+
 def main():
     cfg = OmegaConf.load('config.yaml')
     df = make_synthetic_df()
@@ -496,6 +535,7 @@ def main():
     test_train_val(cfg)
     test_validate_data(cfg)
     test_continuous_objective(cfg)
+    test_inference(cfg)
 
     print('\nStage 4 smoke test passed.')
 
