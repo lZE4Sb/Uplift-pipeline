@@ -17,11 +17,12 @@
 
 Базовые эстимейторы (`base_model`): `lgbm` / `xgb` / `cat` — бустинги из `src/boosting.py`.
 
-### Метрики
+### Метрики и графики
 
-Реестр в `src/metrics.py` (`UPLIFT_METRICS`): в v1 — `qini`
-(`sklift.metrics.qini_auc_score`, maximize). Новые метрики добавляются в словарь.
-Оптимизируемая метрика задаётся в `optuna.metric`.
+Реестр в `src/metrics.py` (`UPLIFT_METRICS`): `qini`, `auuc`, `uplift_at_10` (все maximize).
+Оптимизируемая метрика задаётся в `optuna.metric` (по умолчанию `qini`); все метрики
+логируются в MLflow (OOF и test). Qini-кривая строится в `src/plots.py` и логируется
+в MLflow (`plots/oof_qini_curve.png`, `plots/test_qini_curve.png`).
 
 ### Как это работает
 
@@ -77,7 +78,7 @@ C:\Users\user\.conda\envs\uplift_env\python.exe -m test
 
 ### Ограничения v1 / что дальше
 
-- Базовые модели обучаются с фиксированным `n_estimators` из конфига;
-  early stopping / отбор числа итераций по Qini — на будущее.
+- Число итераций базовых моделей (`n_estimators`/`iterations`) подбирается Optuna
+  напрямую по OOF Qini; встроенный early stopping не используется.
 - Непрерывный outcome, мульти-рука, R/DR-learner, NN — на будущее.
 - X-learner пока без propensity-взвешивания.

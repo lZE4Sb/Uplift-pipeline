@@ -13,7 +13,7 @@
 """
 
 import numpy as np
-from sklift.metrics import qini_auc_score
+from sklift.metrics import qini_auc_score, uplift_auc_score, uplift_at_k
 
 
 ##### METRIC FUNCTIONS #####
@@ -29,11 +29,28 @@ def _qini(outcome, treatment, uplift):
     return float(qini_auc_score(y_true=outcome, uplift=uplift, treatment=treatment))
 
 
+def _auuc(outcome, treatment, uplift):
+    """AUUC (Area Under Uplift Curve): больше = лучше.
+
+    Как и у _qini, обёртка переставляет (outcome, treatment, uplift) в
+    sklift-порядок (y_true, uplift, treatment).
+    """
+    return float(uplift_auc_score(y_true=outcome, uplift=uplift, treatment=treatment))
+
+
+def _uplift_at_10(outcome, treatment, uplift):
+    """Uplift в топ-10% по скору (strategy='overall'): больше = лучше."""
+    return float(uplift_at_k(
+        y_true=outcome, uplift=uplift, treatment=treatment,
+        strategy='overall', k=0.1))
+
+
 # Реестр uplift-метрик (бинарный outcome/treatment).
 # Чтобы добавить метрику: 'name': {'fn': fn, 'maximize': bool, 'kwargs': {...}}
-# Например, позже: 'auuc' -> sklift.metrics.uplift_auc_score.
 UPLIFT_METRICS = {
     'qini': {'fn': _qini, 'maximize': True},
+    'auuc': {'fn': _auuc, 'maximize': True},
+    'uplift_at_10': {'fn': _uplift_at_10, 'maximize': True},
 }
 
 

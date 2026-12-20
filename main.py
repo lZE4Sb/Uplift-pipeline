@@ -28,6 +28,7 @@ from src.data import (
 )
 from src.env import seed_everything
 from src.learners import build_learner, suggest_learner_params, uses_base_estimator
+from src.plots import log_qini_curve
 from src.metrics import (
     compute_metrics,
     get_direction,
@@ -92,6 +93,11 @@ def objective(trial, base_cfg, df, pipeline):
         score = metrics[obj_name]
 
         mlflow.log_metrics({f'oof_{k}': v for k, v in metrics.items()})
+
+        # Qini-кривая на OOF-предсказаниях трейла
+        log_qini_curve(oof_outcome, oof_treatment, oof_uplift,
+                       artifact_path='plots/oof_qini_curve.png',
+                       name=f'trial_{trial.number}')
 
     return score
 
@@ -190,6 +196,11 @@ def main():
                 mlflow.log_metrics(
                     {f'test_{k}': v for k, v in test_metrics.items()})
                 print(f'Test metrics: {test_metrics}')
+
+                # Qini-кривая на отложенном тесте
+                log_qini_curve(y_test, w_test, uplift_test,
+                               artifact_path='plots/test_qini_curve.png',
+                               name=cfg.model.learner)
 
             save_learner(best_cfg, learner)
 

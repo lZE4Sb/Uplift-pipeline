@@ -167,6 +167,8 @@ def suggest_base_params(trial, cfg):
 
     if base_model == 'xgb':
         return {
+            # число итераций тюним прямо по OOF-метрике (вместо early stopping)
+            p + 'n_estimators': trial.suggest_int(p + 'n_estimators', 50, 1000),
             p + 'learning_rate': trial.suggest_float(p + 'learning_rate', 0.01, 0.3, log=True),
             p + 'max_depth': trial.suggest_int(p + 'max_depth', 3, 10),
             p + 'subsample': trial.suggest_float(p + 'subsample', 0.6, 1.0),
@@ -177,6 +179,7 @@ def suggest_base_params(trial, cfg):
         }
     elif base_model == 'lgbm':
         return {
+            p + 'n_estimators': trial.suggest_int(p + 'n_estimators', 50, 1000),
             p + 'learning_rate': trial.suggest_float(p + 'learning_rate', 0.01, 0.3, log=True),
             p + 'num_leaves': trial.suggest_int(p + 'num_leaves', 15, 63),
             p + 'max_depth': trial.suggest_int(p + 'max_depth', 3, 10),
@@ -187,6 +190,7 @@ def suggest_base_params(trial, cfg):
         }
     elif base_model == 'cat':
         return {
+            p + 'iterations': trial.suggest_int(p + 'iterations', 50, 1000),
             p + 'learning_rate': trial.suggest_float(p + 'learning_rate', 0.01, 0.3, log=True),
             p + 'depth': trial.suggest_int(p + 'depth', 4, 10),
             p + 'l2_leaf_reg': trial.suggest_float(p + 'l2_leaf_reg', 1.0, 10.0),

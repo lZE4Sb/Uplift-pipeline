@@ -145,8 +145,11 @@ def test_metrics(cfg):
     uplift = X[:, 2]  # прокси истинного эффекта (эффект задан условием f2 > 0)
     metrics = compute_metrics(outcome, treatment, uplift, get_metrics(cfg))
 
-    assert 'qini' in metrics and np.isfinite(metrics['qini']), metrics
-    print(f"[ok] metrics: {name}={metrics['qini']:.4f}, direction={get_direction(cfg)}")
+    for key in ['qini', 'auuc', 'uplift_at_10']:
+        assert key in metrics and np.isfinite(metrics[key]), (key, metrics)
+    print('[ok] metrics: ' + ', '.join(
+        f'{k}={metrics[k]:.4f}' for k in ['qini', 'auuc', 'uplift_at_10'])
+        + f', direction={get_direction(cfg)}')
 
 
 ##### BASE ESTIMATOR TESTS #####
@@ -207,12 +210,30 @@ def test_suggest_base_params(cfg):
         assert all(k.startswith(prefix) for k in best), best.keys()
         assert prefix + 'learning_rate' in best
 
+        # число итераций тоже тюнится (n_estimators для lgbm/xgb, iterations для cat)
+        count_key = 'iterations' if base_model == 'cat' else 'n_estimators'
+        assert prefix + count_key in best, (base_model, best.keys())
+
         merged = merge_trial_params(c, best)
         assert (
             merged.base[base_model].params.learning_rate
             == best[prefix + 'learning_rate']
         )
-    print('[ok] suggest_base_params namespaced and mergeable into config')
+        assert merged.base[base_model].params[count_key] == best[prefix + count_key]
+    print('[ok] suggest_base_params namespaced, mergeable, tunes n_estimators/iterations')
+
+
+def test_plots(cfg):
+    """plot_qini_curve_fig строит figure без ошибок."""
+    from src.plots import plot_qini_curve_fig
+    import matplotlib.pyplot as plt
+
+    X, treatment, outcome = make_synthetic_uplift()
+    uplift = X[:, 2]
+    fig = plot_qini_curve_fig(outcome, treatment, uplift, name='smoke')
+    assert fig is not None
+    plt.close(fig)
+    print('[ok] plot_qini_curve_fig builds a figure')
 
 
 ##### LEARNER TESTS #####
@@ -313,6 +334,7 @@ def main():
     test_sparse_stratification(cfg, df)
     test_test_split_and_full_data(cfg, df)
     test_metrics(cfg)
+    test_plots(cfg)
     test_base_models(cfg)
     test_suggest_base_params(cfg)
     test_learners(cfg)
