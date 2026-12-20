@@ -28,11 +28,12 @@ data:
   pipeline: boosting          # в v1 поддерживается только boosting-препроцессинг
 
 #########  MODEL  ############
-# learner     - тип аплифт-модели
+# learner     - тип аплифт-модели:
+#               t_learner | x_learner | class_transformation | causal_forest | r_learner | dr_learner
 # base_model  - какой бустинг используется как базовый эстимейтор внутри learner'а
 
 model:
-  learner: causal_forest          # t_learner | x_learner | class_transformation | causal_forest
+  learner: causal_forest      # t_learner | x_learner | class_transformation | causal_forest | r_learner | dr_learner
   base_model: lgbm            # lgbm | xgb | cat
 
 #########  BASE ESTIMATORS  ############
@@ -104,7 +105,7 @@ learner:
 
 optuna:
   enabled: true
-  n_trials: 5
+  n_trials: 15
   metric: qini                # имя метрики из реестра (этап 3)
   timeout: null               # сек, null = без лимита
   save_study: true
