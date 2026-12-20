@@ -84,6 +84,12 @@ def build_features():
     zero_fill = [f'{p}_{w}' for w in (*WINDOWS, 'all') for p in ('n_purchases', 'sum_purchase')]
     features = features.with_columns([pl.col(c).fill_null(0) for c in zero_fill])
 
+    # NaN в days_issue_to_redeem = "не выкупался до якоря" -> сентинел -1.
+    # (econml-лирнеры не переваривают NaN; флаг redeemed_before_anchor это дублирует.)
+    features = features.with_columns(
+        pl.col('days_issue_to_redeem').fill_null(-1)
+    )
+
     # порядок колонок
     order = (
         ['client_id', 'treatment', 'target', 'age', 'gender',

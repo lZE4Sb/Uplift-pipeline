@@ -11,6 +11,7 @@ Uplift-задача отличается от обычной классифик�
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
 from sklearn.model_selection import (
     KFold,
     ShuffleSplit,
@@ -129,9 +130,11 @@ def make_pipeline(cfg, df):
     Важно: пайплайн НЕ использует outcome для кодирования (никакого
     TargetEncoder), чтобы не было утечки целевой переменной.
 
-    Для boosting-моделей числовые признаки оставляем как есть (NaN они
-    обрабатывают нативно), а категориальные (object/category) кодируем
-    ординально в целые числа: это работает для XGBoost, LightGBM и CatBoost.
+    Числовые пропуски заполняем медианой (SimpleImputer): boosting-модели NaN
+    переваривают и так, но econml-лирнеры (causal_forest/r/dr) на sklearn-
+    nuisance моделях падают на NaN, поэтому импутируем для всех.
+    Категориальные (object/string/category) кодируем ординально в целые числа
+    (это работает для XGBoost, LightGBM и CatBoost).
 
     Args:
         cfg: OmegaConf config с ``data.treatment_col``, ``data.outcome_col``.
@@ -152,7 +155,8 @@ def make_pipeline(cfg, df):
     ]
     num_cols = [c for c in feature_cols if c not in cat_cols]
 
-    transformers = [('num', 'passthrough', num_cols)]
+    # числовые NaN -> медиана (нужно в т.ч. для econml-лирнеров, не терпящих NaN)
+    transformers = [('num', SimpleImputer(strategy='median'), num_cols)]
     if cat_cols:
         # handle_unknown=-1: неизвестная категория в val/test не роняет transform.
         # encoded_missing_value=-2: пропуски получают отдельный код.
