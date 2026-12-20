@@ -11,9 +11,14 @@
 | learner | описание | реализация |
 |---|---|---|
 | `t_learner` | два классификатора (treatment/control), `uplift = P1 − P0` | вручную на базовых бустингах |
-| `x_learner` | классификаторы отклика → псевдо-эффекты → 2 регрессора | вручную на базовых бустингах |
+| `x_learner` | классификаторы отклика → псевдо-эффекты → 2 регрессора + propensity-взвешивание | вручную на базовых бустингах |
 | `class_transformation` | revert-label `Z=(y==w)`, `uplift = 2·P(Z=1) − 1` | вручную на базовых бустингах |
 | `causal_forest` | Causal Forest (DML) с confidence intervals | обёртка над `econml.CausalForestDML` |
+| `r_learner` | R-learner (ортогональная оценка, cross-fitting) | обёртка над `econml.NonParamDML` |
+| `dr_learner` | DR-learner (doubly robust, cross-fitting) | обёртка над `econml.DRLearner` |
+
+Параметр `cv` (фолды cross-fitting у econml-лирнеров) фиксируется в конфиге и в
+Optuna не тюнится — это методологическая настройка, а не ёмкость модели.
 
 Базовые эстимейторы (`base_model`): `lgbm` / `xgb` / `cat` — бустинги из `src/boosting.py`.
 
@@ -80,5 +85,4 @@ C:\Users\user\.conda\envs\uplift_env\python.exe -m test
 
 - Число итераций базовых моделей (`n_estimators`/`iterations`) подбирается Optuna
   напрямую по OOF Qini; встроенный early stopping не используется.
-- Непрерывный outcome, мульти-рука, R/DR-learner, NN — на будущее.
-- X-learner пока без propensity-взвешивания.
+- Непрерывный outcome, мульти-рука, NN — на будущее.

@@ -9,11 +9,11 @@
     X - признаки (n, d), w - treatment (n,), y - outcome (n,).
 
 T-learner, X-learner и Class Transformation написаны вручную поверх базовых
-моделей из ``src/boosting.py``. CausalForestLearner оборачивает
-``econml.dml.CausalForestDML``.
+моделей из ``src/boosting.py``. CausalForestLearner, RLearner, DRLearner —
+обёртки над econml (``CausalForestDML``, ``NonParamDML``, ``DRLearner``).
 
 Контракт расширяемый: ``propensity`` и ``eval_set`` необязательны и пока
-игнорируются, но заложены под будущие R/DR-learner и NN-подходы.
+игнорируются, но заложены под будущие NN-подходы.
 """
 
 import numpy as np
@@ -91,12 +91,14 @@ class ClassTransformation:
 
 
 class XLearner:
-    """Классический X-learner (без cross-fitting).
+    """Классический X-learner (без cross-fitting), с propensity-взвешиванием.
 
     Стадия 1: mu1 (treatment), mu0 (control) - классификаторы отклика.
     Псевдо-эффекты: D1 = y1 - mu0(X1), D0 = mu1(X0) - y0.
     Стадия 2: tau1, tau0 - регрессоры на псевдо-эффектах.
-    Предсказание: uplift = 0.5 * (tau1(X) + tau0(X)).
+    Propensity: g(X) = P(w=1|X).
+    Предсказание: uplift = g(X)*tau0(X) + (1 - g(X))*tau1(X)
+    (формула как в econml.metalearners.XLearner).
     """
 
     def __init__(self, cfg):
@@ -105,6 +107,7 @@ class XLearner:
         self.mu_ctrl = None
         self.tau_treat = None
         self.tau_ctrl = None
+        self.propensity_model = None
 
     def fit(self, X, w, y, propensity=None, eval_set=None):
         X = _as_array(X)
@@ -131,13 +134,18 @@ class XLearner:
         fit_base_model(self.cfg, self.tau_treat, X_t, d_t)
         self.tau_ctrl = build_base_model(self.cfg, 'regressor')
         fit_base_model(self.cfg, self.tau_ctrl, X_c, d_c)
+
+        # Propensity-модель g(X) = P(treatment=1|X) для финального взвешивания
+        self.propensity_model = build_base_model(self.cfg, 'classifier')
+        fit_base_model(self.cfg, self.propensity_model, X, w)
         return self
 
     def predict(self, X):
         X = _as_array(X)
         tau_treat = self.tau_treat.predict(X)
         tau_ctrl = self.tau_ctrl.predict(X)
-        return 0.5 * (tau_treat + tau_ctrl)
+        g = _positive_proba(self.propensity_model, X)
+        return g * tau_ctrl + (1.0 - g) * tau_treat
 
 
 class CausalForestLearner:
@@ -166,6 +174,75 @@ class CausalForestLearner:
         return np.asarray(self.model.effect(_as_array(X))).ravel()
 
 
+class RLearner:
+    """R-learner ≈ econml ``NonParamDML`` (ортогональная оценка с cross-fitting).
+
+    Базовые бустинги используются как nuisance- и финальная модели:
+    model_y (regressor), model_t (classifier, propensity), model_final (regressor).
+    """
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.model = None
+
+    def fit(self, X, w, y, propensity=None, eval_set=None):
+        from econml.dml import NonParamDML
+
+        X = _as_array(X)
+        w = np.asarray(w).ravel()
+        y = np.asarray(y).ravel()
+
+        params = OmegaConf.to_container(
+            self.cfg.learner.r_learner.params, resolve=True)
+
+        self.model = NonParamDML(
+            model_y=build_base_model(self.cfg, 'regressor'),
+            model_t=build_base_model(self.cfg, 'classifier'),
+            model_final=build_base_model(self.cfg, 'regressor'),
+            discrete_treatment=True,
+            **params,
+        )
+        self.model.fit(y, w, X=X)
+        return self
+
+    def predict(self, X):
+        return np.asarray(self.model.effect(_as_array(X))).ravel()
+
+
+class DRLearner:
+    """DR-learner = econml ``DRLearner`` (doubly robust, cross-fitting).
+
+    nuisance: model_propensity (classifier), model_regression (regressor);
+    финальная CATE-модель: model_final (regressor).
+    """
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.model = None
+
+    def fit(self, X, w, y, propensity=None, eval_set=None):
+        from econml.dr import DRLearner as EconmlDRLearner
+
+        X = _as_array(X)
+        w = np.asarray(w).ravel()
+        y = np.asarray(y).ravel()
+
+        params = OmegaConf.to_container(
+            self.cfg.learner.dr_learner.params, resolve=True)
+
+        self.model = EconmlDRLearner(
+            model_propensity=build_base_model(self.cfg, 'classifier'),
+            model_regression=build_base_model(self.cfg, 'regressor'),
+            model_final=build_base_model(self.cfg, 'regressor'),
+            **params,
+        )
+        self.model.fit(y, w, X=X)
+        return self
+
+    def predict(self, X):
+        return np.asarray(self.model.effect(_as_array(X))).ravel()
+
+
 ##### FACTORY & OPTUNA SPACE #####
 
 LEARNER_CLASSES = {
@@ -173,11 +250,16 @@ LEARNER_CLASSES = {
     'x_learner': XLearner,
     'class_transformation': ClassTransformation,
     'causal_forest': CausalForestLearner,
+    'r_learner': RLearner,
+    'dr_learner': DRLearner,
 }
 
 # Лирнеры, которые реально используют наши базовые бустинги (base.* params).
-# У causal_forest свои nuisance-модели econml, поэтому base.* ему не нужны.
-LEARNERS_USING_BASE = {'t_learner', 'x_learner', 'class_transformation'}
+# У causal_forest свои nuisance-модели econml, поэтому base.* ему не нужны;
+# а R/DR-learner используют наши бустинги как nuisance/final.
+LEARNERS_USING_BASE = {
+    't_learner', 'x_learner', 'class_transformation', 'r_learner', 'dr_learner',
+}
 
 
 def uses_base_estimator(cfg):
@@ -197,8 +279,9 @@ def build_learner(cfg):
 def suggest_learner_params(trial, cfg):
     """Optuna-пространство собственных параметров лирнера (префикс ``learner.*``).
 
-    У T/X/CT собственных гиперпараметров нет (всё сводится к base estimator).
-    У CausalForestDML есть своё пространство.
+    У T/X/CT и R/DR собственных тюнимых гиперпараметров нет (всё сводится к
+    base estimator; ``cv`` — методологический параметр cross-fitting, его не
+    тюним, а фиксируем в конфиге). Своё пространство есть только у CausalForestDML.
     """
     learner = cfg.model.learner
     if learner != 'causal_forest':
@@ -213,5 +296,4 @@ def suggest_learner_params(trial, cfg):
         p + 'min_samples_leaf': trial.suggest_int(p + 'min_samples_leaf', 5, 50),
         # при inference=True (дефолт econml) max_samples обязан быть в (0, 0.5]
         p + 'max_samples': trial.suggest_float(p + 'max_samples', 0.3, 0.5),
-        p + 'cv': trial.suggest_categorical(p + 'cv', [2, 3, 5]),
     }

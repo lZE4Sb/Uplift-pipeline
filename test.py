@@ -242,7 +242,8 @@ def test_learners(cfg):
     """Все 4 лирнера: fit/predict -> конечный uplift, Qini считается."""
     X, treatment, outcome = make_synthetic_uplift()
 
-    for learner_name in ['t_learner', 'x_learner', 'class_transformation', 'causal_forest']:
+    for learner_name in ['t_learner', 'x_learner', 'class_transformation',
+                         'causal_forest', 'r_learner', 'dr_learner']:
         c = _copy_cfg(cfg)
         c.model.learner = learner_name
 
@@ -275,10 +276,13 @@ def test_suggest_learner_params(cfg):
     best = study.best_params
     prefix = 'learner.causal_forest.params.'
     assert all(k.startswith(prefix) for k in best), best.keys()
+    # cv (cross-fitting) не тюним — только ёмкостные параметры леса
+    assert prefix + 'cv' not in best, best.keys()
     merged = merge_trial_params(c, best)
     assert merged.learner.causal_forest.params.n_estimators == best[prefix + 'n_estimators']
 
-    for learner_name in ['t_learner', 'x_learner', 'class_transformation']:
+    for learner_name in ['t_learner', 'x_learner', 'class_transformation',
+                         'r_learner', 'dr_learner']:
         c2 = _copy_cfg(cfg)
         c2.model.learner = learner_name
         got = {}
