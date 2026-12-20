@@ -81,6 +81,10 @@ C:\Users\user\.conda\envs\uplift_env\python.exe -m test
 Датасет X5 (Retail Hero) положен локально в `data/x5/` (сырые `.csv.gz`) и
 `data/x5_train.csv` (объединённые train+clients для обзора); `data/` в `.gitignore`.
 
+Признаки для X5 собираются скриптом `prepare_x5.py` → `data/train.csv`:
+покупки трактуются как история, якорь `2019-03-19`, окна 30/60/90 дней и всё время
+(кол-во покупок, сумма, средний чек), плюс recency и демография/карта.
+
 ### Ограничения v1 / что дальше
 
 - Число итераций базовых моделей (`n_estimators`/`iterations`) подбирается Optuna

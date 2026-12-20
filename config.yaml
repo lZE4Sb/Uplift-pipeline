@@ -15,7 +15,7 @@ paths:
 # В v1 обе колонки бинарные; непрерывный outcome / мульти-рука добавим позже.
 
 data:
-  id_col: null                # имя id-колонки (напр. client_id); null = её нет
+  id_col: client_id           # имя id-колонки (напр. client_id); null = её нет
   treatment_col: treatment    # колонка воздействия (0/1)
   outcome_col: target         # колонка отклика (0/1)
   test_size: 0.2              # доля отложенного теста; 0 = без теста
