@@ -1,22 +1,22 @@
-"""Uplift metric registry and helpers (binary outcome/treatment, v1).
+"""Uplift metric registry and helpers (binary and continuous outcome).
 
 Метрики uplift отличаются от обычных классификационных: для расчёта нужны сразу
 три объекта - outcome (отклик), treatment (воздействие) и uplift (предсказанный
-эффект). Поэтому сигнатура функций-метрик здесь:
+эффект). Сигнатура функций-метрик:
 
     fn(outcome, treatment, uplift, **kwargs)
 
-Реестр устроен как словарь (как в старом пайплайне):
-    'name': {'fn': callable, 'maximize': bool, 'kwargs': {...}}
-Это позволяет добавлять новые метрики одной строкой, а направление Optuna
-брать из флага ``maximize``.
+Реестр разведён по типу outcome (``data.outcome_type``):
+  - ``binary``     - qini, auuc, uplift_at_10 (sklift);
+  - ``continuous`` - ate, uplift_at_10, uplift_auc (разность средних outcome
+    treatment-control, в т.ч. в топ-k по uplift-скору).
 """
 
 import numpy as np
 from sklift.metrics import qini_auc_score, uplift_auc_score, uplift_at_k
 
 
-##### METRIC FUNCTIONS #####
+##### BINARY OUTCOME METRICS (sklift) #####
 
 def _qini(outcome, treatment, uplift):
     """Qini coefficient (Area Under Qini Curve): больше = лучше.
@@ -38,27 +38,86 @@ def _auuc(outcome, treatment, uplift):
     return float(uplift_auc_score(y_true=outcome, uplift=uplift, treatment=treatment))
 
 
-def _uplift_at_10(outcome, treatment, uplift):
+def _uplift_at_10_binary(outcome, treatment, uplift):
     """Uplift в топ-10% по скору (strategy='overall'): больше = лучше."""
     return float(uplift_at_k(
         y_true=outcome, uplift=uplift, treatment=treatment,
         strategy='overall', k=0.1))
 
 
-# Реестр uplift-метрик (бинарный outcome/treatment).
+##### CONTINUOUS OUTCOME METRICS #####
+
+def _uplift_in_top_k(outcome, treatment, uplift, k):
+    """Разность средних outcome (treatment - control) в топ-k по uplift-скору."""
+    y = np.asarray(outcome, dtype=float).ravel()
+    t = np.asarray(treatment, dtype=float).ravel()
+    u = np.asarray(uplift, dtype=float).ravel()
+
+    m = max(1, int(round(len(y) * k)))
+    idx = np.argsort(-u)[:m]
+    y_top, t_top = y[idx], t[idx]
+
+    treated = y_top[t_top == 1]
+    control = y_top[t_top == 0]
+    if treated.size == 0 or control.size == 0:
+        return float('nan')
+    return float(treated.mean() - control.mean())
+
+
+def _ate_cont(outcome, treatment, uplift):
+    """Средний эффект воздействия (ATE) по всему набору: не зависит от score."""
+    y = np.asarray(outcome, dtype=float).ravel()
+    t = np.asarray(treatment, dtype=float).ravel()
+    treated = y[t == 1]
+    control = y[t == 0]
+    if treated.size == 0 or control.size == 0:
+        return float('nan')
+    return float(treated.mean() - control.mean())
+
+
+def _uplift_at_10_cont(outcome, treatment, uplift):
+    """Uplift в топ-10% по uplift-скору (разность средних)."""
+    return _uplift_in_top_k(outcome, treatment, uplift, 0.1)
+
+
+def _uplift_auc_cont(outcome, treatment, uplift, n_points=10):
+    """AUC-подобная метрика: средний uplift по префиксам 10%..100% по скору."""
+    vals = [
+        _uplift_in_top_k(outcome, treatment, uplift, p)
+        for p in np.linspace(0.1, 1.0, n_points)
+    ]
+    vals = [v for v in vals if np.isfinite(v)]
+    return float(np.mean(vals)) if vals else float('nan')
+
+
+##### REGISTRY #####
+
+# Реестр uplift-метрик по типу outcome.
 # Чтобы добавить метрику: 'name': {'fn': fn, 'maximize': bool, 'kwargs': {...}}
-UPLIFT_METRICS = {
-    'qini': {'fn': _qini, 'maximize': True},
-    'auuc': {'fn': _auuc, 'maximize': True},
-    'uplift_at_10': {'fn': _uplift_at_10, 'maximize': True},
+METRICS_BY_OUTCOME = {
+    'binary': {
+        'qini': {'fn': _qini, 'maximize': True},
+        'auuc': {'fn': _auuc, 'maximize': True},
+        'uplift_at_10': {'fn': _uplift_at_10_binary, 'maximize': True},
+    },
+    'continuous': {
+        'ate': {'fn': _ate_cont, 'maximize': True},
+        'uplift_at_10': {'fn': _uplift_at_10_cont, 'maximize': True},
+        'uplift_auc': {'fn': _uplift_auc_cont, 'maximize': True},
+    },
 }
 
 
 ##### REGISTRY HELPERS #####
 
 def get_metrics(cfg):
-    """Все метрики, доступные для текущей задачи (в v1 - бинарный uplift)."""
-    return UPLIFT_METRICS
+    """Метрики, доступные для текущего типа outcome (``data.outcome_type``)."""
+    outcome_type = cfg.data.get('outcome_type', 'binary')
+    if outcome_type not in METRICS_BY_OUTCOME:
+        raise ValueError(
+            f"Unknown data.outcome_type '{outcome_type}'. "
+            f"Available: {list(METRICS_BY_OUTCOME)}")
+    return METRICS_BY_OUTCOME[outcome_type]
 
 
 def get_objective_metric(cfg):
@@ -66,8 +125,10 @@ def get_objective_metric(cfg):
     available = get_metrics(cfg)
     name = cfg.optuna.metric
     if name not in available:
+        outcome_type = cfg.data.get('outcome_type', 'binary')
         raise ValueError(
-            f"Metric '{name}' is not available. Available: {list(available)}")
+            f"Metric '{name}' is not available for outcome_type="
+            f"'{outcome_type}'. Available: {list(available)}")
     return name, available[name]
 
 

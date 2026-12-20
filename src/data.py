@@ -58,8 +58,17 @@ def _stratify_label(cfg, df, min_count: int):
     if missing:
         raise ValueError(f'Колонки для стратификации не найдены в данных: {missing}')
 
+    # Непрерывные числовые колонки (много уникальных значений) бинним в квантили,
+    # иначе сочетание почти уникально и стратификация невозможна.
+    parts = pd.DataFrame(index=df.index)
+    for c in cols:
+        s = df[c]
+        if pd.api.types.is_numeric_dtype(s) and s.nunique() > 20:
+            s = pd.qcut(s, q=cfg.data.n_splits, labels=False, duplicates='drop')
+        parts[c] = s.astype(str)
+
     # Склеиваем значения колонок в строковую метку: (treatment, outcome) -> "0|1"
-    label = df[cols].astype(str).agg('|'.join, axis=1)
+    label = parts.agg('|'.join, axis=1)
 
     # Проверка разреженности: сочетание должно встречаться достаточно часто.
     min_observed = int(label.value_counts().min())

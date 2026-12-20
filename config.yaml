@@ -17,7 +17,8 @@ paths:
 data:
   id_col: client_id           # имя id-колонки (напр. client_id); null = её нет
   treatment_col: treatment    # колонка воздействия (0/1)
-  outcome_col: target         # колонка отклика (0/1)
+  outcome_col: target         # колонка отклика
+  outcome_type: binary        # binary (0/1) | continuous
   test_size: 0.2              # доля отложенного теста; 0 = без теста
   split_strategy: kfold       # kfold | train_val
   n_splits: 5                 # число фолдов для kfold

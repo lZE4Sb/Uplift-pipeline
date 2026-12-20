@@ -328,6 +328,67 @@ def test_objective(cfg, df):
               f'base_tuned={has_base}')
 
 
+def make_synthetic_continuous_df(n=2000, seed=42):
+    """Синтетика с непрерывным outcome (гетерогенный эффект)."""
+    X, treatment, outcome = make_synthetic_uplift(n=n, seed=seed)
+    effect = 1.0 * (X[:, 2] > 0)                       # эффект только в подгруппе
+    y_cont = X[:, 0] + 0.5 * X[:, 1] + effect * treatment + 0.1 * outcome
+
+    df = pd.DataFrame(X, columns=[f'f{i}' for i in range(X.shape[1])])
+    rng = np.random.default_rng(seed)
+    df['cat'] = rng.choice(['a', 'b', 'c'], size=n)
+    df['treatment'] = treatment
+    df['target'] = y_cont
+    return df
+
+
+def test_continuous_outcome(cfg):
+    """Continuous outcome: сплиты, метрики, T/X/causal_forest; CT -> ошибка."""
+    from src.learners import build_learner
+
+    c = _copy_cfg(cfg)
+    c.data.outcome_type = 'continuous'
+    c.optuna.metric = 'uplift_at_10'
+    c.data.n_splits = 2
+
+    # метрики для continuous outcome
+    metrics_cont = get_metrics(c)
+    assert {'ate', 'uplift_at_10', 'uplift_auc'}.issubset(metrics_cont), metrics_cont
+    name, _ = get_objective_metric(c)
+    assert name == 'uplift_at_10' and get_direction(c) == 'maximize'
+
+    df = make_synthetic_continuous_df()
+    df = create_splits(c, df)                          # биннинг непрерывного таргета
+    pipeline = make_pipeline(c, df)
+    X_tr, w_tr, y_tr, X_va, w_va, y_va = prepare_data_by_folds(c, df, pipeline, 0)
+    assert 'treatment' not in X_tr.columns and 'target' not in X_tr.columns
+
+    for learner_name in ['t_learner', 'x_learner', 'causal_forest']:
+        cl = _copy_cfg(c)
+        cl.model.learner = learner_name
+        cl.base.lgbm.params.n_estimators = 30
+        if learner_name == 'causal_forest':
+            cl.learner.causal_forest.params.n_estimators = 20
+        learner = build_learner(cl)
+        learner.fit(X_tr, w_tr, y_tr)
+        uplift = learner.predict(X_va)
+        assert np.all(np.isfinite(uplift)), learner_name
+        m = compute_metrics(y_va, w_va, uplift, get_metrics(cl))
+        assert np.isfinite(m['uplift_at_10']), (learner_name, m)
+
+    # ClassTransformation не поддерживает continuous outcome -> ошибка
+    c_ct = _copy_cfg(c)
+    c_ct.model.learner = 'class_transformation'
+    ct_raised = False
+    try:
+        build_learner(c_ct)
+    except ValueError:
+        ct_raised = True
+    assert ct_raised, 'ClassTransformation must reject continuous outcome'
+
+    print('[ok] continuous outcome: metrics + t/x/causal_forest fit, CT raises')
+
+
 def main():
     cfg = OmegaConf.load('config.yaml')
     df = make_synthetic_df()
@@ -344,6 +405,7 @@ def main():
     test_learners(cfg)
     test_suggest_learner_params(cfg)
     test_objective(cfg, df)
+    test_continuous_outcome(cfg)
 
     print('\nStage 4 smoke test passed.')
 

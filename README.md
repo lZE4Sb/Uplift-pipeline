@@ -4,7 +4,8 @@
 (оценка причинного эффекта воздействия treatment на отклик outcome).
 Логирование экспериментов — MLflow.
 
-Задача в v1: **бинарный outcome**, **бинарный treatment** (0/1).
+Задача: **бинарный или непрерывный outcome** (`data.outcome_type`: binary | continuous),
+**бинарный treatment** (0/1).
 
 ### Модели (лирнеры)
 
@@ -24,10 +25,13 @@ Optuna не тюнится — это методологическая наст�
 
 ### Метрики и графики
 
-Реестр в `src/metrics.py` (`UPLIFT_METRICS`): `qini`, `auuc`, `uplift_at_10` (все maximize).
-Оптимизируемая метрика задаётся в `optuna.metric` (по умолчанию `qini`); все метрики
-логируются в MLflow (OOF и test). Qini-кривая строится в `src/plots.py` и логируется
-в MLflow (`plots/oof_qini_curve.png`, `plots/test_qini_curve.png`).
+Реестр в `src/metrics.py` (`METRICS_BY_OUTCOME`), разведён по `data.outcome_type`:
+- `binary`: `qini`, `auuc`, `uplift_at_10` (sklift, maximize);
+- `continuous`: `ate`, `uplift_at_10`, `uplift_auc` (разность средних treatment-control, maximize).
+
+Оптимизируемая метрика задаётся в `optuna.metric` (для binary по умолчанию `qini`,
+для continuous — например `uplift_at_10`); все метрики логируются в MLflow (OOF и test).
+Qini-кривая (для binary) строится в `src/plots.py` и логируется в MLflow.
 
 ### Как это работает
 
@@ -67,8 +71,9 @@ C:\Users\user\.conda\envs\uplift_env\python.exe -m test
 
 - `general`: seed, debug (10% данных).
 - `paths`: `train_csv`, `output_dir`.
-- `data`: `id_col`, `treatment_col`, `outcome_col`, `test_size`, `split_strategy` (kfold | train_val),
-  `n_splits`, `val_size`, `stratify`, `stratify_cols`, `pipeline` (boosting).
+- `data`: `id_col`, `treatment_col`, `outcome_col`, `outcome_type` (binary | continuous),
+  `test_size`, `split_strategy` (kfold | train_val), `n_splits`, `val_size`, `stratify`,
+  `stratify_cols`, `pipeline` (boosting — минимальная предобработка | linear — impute+scale).
 - `model`: `learner` (см. таблицу), `base_model` (lgbm | xgb | cat).
 - `base`: параметры базовых бустингов (params, es_rounds).
 - `learner`: собственные параметры лирнеров (только `causal_forest`).
@@ -89,4 +94,5 @@ C:\Users\user\.conda\envs\uplift_env\python.exe -m test
 
 - Число итераций базовых моделей (`n_estimators`/`iterations`) подбирается Optuna
   напрямую по OOF Qini; встроенный early stopping не используется.
-- Непрерывный outcome, мульти-рука, NN — на будущее.
+- `class_transformation` поддерживает только бинарный outcome.
+- Мульти-рука, NN — на будущее.

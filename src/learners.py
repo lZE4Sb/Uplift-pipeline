@@ -36,13 +36,35 @@ def _positive_proba(model, X):
     return model.predict_proba(X)[:, 1]
 
 
+def _outcome_type(cfg):
+    """Тип outcome из конфига ('binary' | 'continuous')."""
+    return cfg.data.get('outcome_type', 'binary')
+
+
+def _response_role(cfg):
+    """Роль модели отклика: classifier для бинарного Y, regressor для непрерывного."""
+    return 'classifier' if _outcome_type(cfg) == 'binary' else 'regressor'
+
+
+def _predict_response(model, X, role):
+    """Предсказание модели отклика: вероятность (classifier) или значение (regressor)."""
+    if role == 'classifier':
+        return model.predict_proba(X)[:, 1]
+    return np.asarray(model.predict(X)).ravel()
+
+
 ##### LEARNERS #####
 
 class TLearner:
-    """T-learner: два классификатора (treatment / control), uplift = P1 - P0."""
+    """T-learner: две модели отклика (treatment / control), uplift = f1(X) - f0(X).
+
+    Для бинарного outcome модели - классификаторы (P(Y=1)), для непрерывного -
+    регрессоры (E[Y]).
+    """
 
     def __init__(self, cfg):
         self.cfg = cfg
+        self.role = _response_role(cfg)
         self.model_treat = None
         self.model_ctrl = None
 
@@ -54,16 +76,19 @@ class TLearner:
         treat_mask = w == 1
         ctrl_mask = w == 0
 
-        self.model_treat = build_base_model(self.cfg, 'classifier')
+        self.model_treat = build_base_model(self.cfg, self.role)
         fit_base_model(self.cfg, self.model_treat, X[treat_mask], y[treat_mask])
 
-        self.model_ctrl = build_base_model(self.cfg, 'classifier')
+        self.model_ctrl = build_base_model(self.cfg, self.role)
         fit_base_model(self.cfg, self.model_ctrl, X[ctrl_mask], y[ctrl_mask])
         return self
 
     def predict(self, X):
         X = _as_array(X)
-        return _positive_proba(self.model_treat, X) - _positive_proba(self.model_ctrl, X)
+        return (
+            _predict_response(self.model_treat, X, self.role)
+            - _predict_response(self.model_ctrl, X, self.role)
+        )
 
 
 class ClassTransformation:
@@ -72,6 +97,11 @@ class ClassTransformation:
     def __init__(self, cfg):
         self.cfg = cfg
         self.model = None
+        # revert-label работает только для бинарного outcome
+        if _outcome_type(cfg) != 'binary':
+            raise ValueError(
+                "ClassTransformation supports only binary outcome "
+                f"(got outcome_type='{_outcome_type(cfg)}').")
 
     def fit(self, X, w, y, propensity=None, eval_set=None):
         X = _as_array(X)
@@ -103,6 +133,7 @@ class XLearner:
 
     def __init__(self, cfg):
         self.cfg = cfg
+        self.role = _response_role(cfg)
         self.mu_treat = None
         self.mu_ctrl = None
         self.tau_treat = None
@@ -119,15 +150,15 @@ class XLearner:
         X_t, y_t = X[treat_mask], y[treat_mask]
         X_c, y_c = X[ctrl_mask], y[ctrl_mask]
 
-        # Стадия 1: модели отклика по рукам
-        self.mu_treat = build_base_model(self.cfg, 'classifier')
+        # Стадия 1: модели отклика по рукам (classifier для binary, regressor для continuous)
+        self.mu_treat = build_base_model(self.cfg, self.role)
         fit_base_model(self.cfg, self.mu_treat, X_t, y_t)
-        self.mu_ctrl = build_base_model(self.cfg, 'classifier')
+        self.mu_ctrl = build_base_model(self.cfg, self.role)
         fit_base_model(self.cfg, self.mu_ctrl, X_c, y_c)
 
         # Псевдо-эффекты (непрерывные)
-        d_t = y_t - _positive_proba(self.mu_ctrl, X_t)
-        d_c = _positive_proba(self.mu_treat, X_c) - y_c
+        d_t = y_t - _predict_response(self.mu_ctrl, X_t, self.role)
+        d_c = _predict_response(self.mu_treat, X_c, self.role) - y_c
 
         # Стадия 2: модели эффекта (регрессоры)
         self.tau_treat = build_base_model(self.cfg, 'regressor')
