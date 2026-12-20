@@ -294,7 +294,13 @@ def test_objective(cfg, df):
             n_trials=1,
         )
         assert np.isfinite(study.best_value), learner_name
-        print(f'[ok] objective {learner_name} (1 trial): qini={study.best_value:.4f}')
+        has_base = any(k.startswith('base.') for k in study.best_params)
+        if learner_name == 'causal_forest':
+            assert not has_base, f'causal_forest must not tune base.*: {study.best_params}'
+        else:
+            assert has_base, f'{learner_name} must tune base.*: {study.best_params}'
+        print(f'[ok] objective {learner_name} (1 trial): qini={study.best_value:.4f}, '
+              f'base_tuned={has_base}')
 
 
 def main():

@@ -1,32 +1,83 @@
-### ML-Pipeline
+### Uplift Pipeline
 
-Пайплайн для запуска оптимизации гиперпараметров и/или обучения Бустинг(XGBoost, LightGBM,CatBoost) и Torch моделей. 
+Пайплайн для оптимизации гиперпараметров (Optuna) и обучения аплифт-моделей
+(оценка причинного эффекта воздействия treatment на отклик outcome).
+Логирование экспериментов — MLflow.
 
-На данный момент доступны 3 типа задач: регрессия, бинарная и мультиклассовая классификация. 
+Задача в v1: **бинарный outcome**, **бинарный treatment** (0/1).
 
-**Валидация:** на данный момент настроена кросс-валидация по фолдам.
+### Модели (лирнеры)
 
-Необходимая настройка для работы: 
+| learner | описание | реализация |
+|---|---|---|
+| `t_learner` | два классификатора (treatment/control), `uplift = P1 − P0` | вручную на базовых бустингах |
+| `x_learner` | классификаторы отклика → псевдо-эффекты → 2 регрессора | вручную на базовых бустингах |
+| `class_transformation` | revert-label `Z=(y==w)`, `uplift = 2·P(Z=1) − 1` | вручную на базовых бустингах |
+| `causal_forest` | Causal Forest (DML) с confidence intervals | обёртка над `econml.CausalForestDML` |
 
-0) выберите конфиг под вашу задачу (binary/regression/multiclass) и переименуйте в config.yaml
-1) подготовка данных в data.py:
-	1) Функция `stateless_preprocessing` (Изменения внутри строк)
-	2) Заполнение глобальных переменных колонками по типу изменения
-	3) Редактирование пайплайна препроцессинга sklearn (функция `make_pipeline`)
-2) Редактирование конфига:
-	1) **Выбор режима запуска в result** 
-	   Для запуска оптимизации Optuna: result - mode - study - _true_ 
-	   Для запуска обучения модели по параметрам из конфига/полученным из Optuna: result - mode - train - _true_
-	2) **Data:** 
-	   **pipeline**: выбор пайплайна sklearn для подготовки данных (_linear_ для torch и прочих моделей/_boosting_ для бустингов). 
-	   **log_transform_target**: логарифмирование таргета (для регрессии)
-	3) **Model choosing:** Выбор модели для оптимизации и обучения.
-	4) **Optuna:** 
-		**n_trials**: количество запусков. 
-	   **metric**: оптимизируемая метрика (можно редактировать список в metrics.py).
-       **num_iterations_strategy**: выбор количества эпох/деревьев для финальной модели при кросс-валидации (mean | median | folds; режим `folds` усредняет предсказания 5 фолдовых моделей лучшего рана Optuna).
+Базовые эстимейторы (`base_model`): `lgbm` / `xgb` / `cat` — бустинги из `src/boosting.py`.
 
-### Как использовать
+### Метрики
 
-1. `pip install -r requirements.txt`
-2. `python -m main` для запуска подбора Optuna и/или обучения модели нейросети/бустинга.
+Реестр в `src/metrics.py` (`UPLIFT_METRICS`): в v1 — `qini`
+(`sklift.metrics.qini_auc_score`, maximize). Новые метрики добавляются в словарь.
+Оптимизируемая метрика задаётся в `optuna.metric`.
+
+### Как это работает
+
+1. Загрузка данных (`src/data.py`): `load_data → make_test_split → make_pipeline → create_splits`.
+   - Стратификация по комбинации колонок `data.stratify_cols`; при разреженности — ошибка.
+   - Treatment/outcome никогда не попадают в X; препроцессинг фитится только на train.
+2. Optuna (`result.mode.study`): для каждого trial — K-fold CV, обучение лирнера,
+   OOF uplift → Qini (objective). Тюнятся `base.*` (только для T/X/CT) и `learner.*`
+   (для causal_forest) параметры.
+3. Финальное обучение (`result.mode.train`): на полных данных с лучшими параметрами
+   (или из конфига, если study выключен), оценка на отложенном тесте, сохранение лирнера
+   (`joblib`) и логирование в MLflow.
+
+### Окружение и запуск
+
+Окружение — conda `uplift_env` (Python 3.11), см. `requirements.txt`:
+
+```
+C:\Users\user\.conda\envs\uplift_env\python.exe -m pip install -r requirements.txt
+```
+
+Запуск пайплайна:
+
+```
+C:\Users\user\.conda\envs\uplift_env\python.exe -m main
+```
+
+Smoke-тест (данные + метрики + базовые модели + лирнеры + objective):
+
+```
+C:\Users\user\.conda\envs\uplift_env\python.exe -m test
+```
+
+Для быстрого старта в VS Code с этим окружением — `start.bat`.
+
+### Конфиг (`config.yaml`)
+
+- `general`: seed, debug (10% данных).
+- `paths`: `train_csv`, `output_dir`.
+- `data`: `id_col`, `treatment_col`, `outcome_col`, `test_size`, `split_strategy` (kfold | train_val),
+  `n_splits`, `val_size`, `stratify`, `stratify_cols`, `pipeline` (boosting).
+- `model`: `learner` (см. таблицу), `base_model` (lgbm | xgb | cat).
+- `base`: параметры базовых бустингов (params, es_rounds).
+- `learner`: собственные параметры лирнеров (только `causal_forest`).
+- `optuna`: `enabled`, `n_trials`, `metric`, `timeout`, `save_study`.
+- `result.mode`: `study`, `train`.
+
+### Данные
+
+Нужен CSV (`paths.train_csv`) с колонками `treatment_col`, `outcome_col` и признаками.
+Датасет X5 (Retail Hero) положен локально в `data/x5/` (сырые `.csv.gz`) и
+`data/x5_train.csv` (объединённые train+clients для обзора); `data/` в `.gitignore`.
+
+### Ограничения v1 / что дальше
+
+- Базовые модели обучаются с фиксированным `n_estimators` из конфига;
+  early stopping / отбор числа итераций по Qini — на будущее.
+- Непрерывный outcome, мульти-рука, R/DR-learner, NN — на будущее.
+- X-learner пока без propensity-взвешивания.

@@ -27,7 +27,7 @@ from src.data import (
     prepare_full_data,
 )
 from src.env import seed_everything
-from src.learners import build_learner, suggest_learner_params
+from src.learners import build_learner, suggest_learner_params, uses_base_estimator
 from src.metrics import (
     compute_metrics,
     get_direction,
@@ -70,7 +70,10 @@ def run_cv(cfg, df, pipeline):
 def objective(trial, base_cfg, df, pipeline):
     """Optuna objective: подобрать base + learner параметры, вернуть OOF метрику."""
     trial_params = {}
-    trial_params.update(suggest_base_params(trial, base_cfg))
+    # base.* тюним только для лирнеров, которые реально используют бустинги;
+    # у causal_forest свои nuisance-модели econml, base.* ему не нужны.
+    if uses_base_estimator(base_cfg):
+        trial_params.update(suggest_base_params(trial, base_cfg))
     trial_params.update(suggest_learner_params(trial, base_cfg))
     cfg = merge_trial_params(base_cfg, trial_params)
 

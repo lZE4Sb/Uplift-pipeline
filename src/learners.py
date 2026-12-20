@@ -175,6 +175,15 @@ LEARNER_CLASSES = {
     'causal_forest': CausalForestLearner,
 }
 
+# Лирнеры, которые реально используют наши базовые бустинги (base.* params).
+# У causal_forest свои nuisance-модели econml, поэтому base.* ему не нужны.
+LEARNERS_USING_BASE = {'t_learner', 'x_learner', 'class_transformation'}
+
+
+def uses_base_estimator(cfg):
+    """True, если лирнер использует базовый эстимейтор (и его параметры актуальны)."""
+    return cfg.model.learner in LEARNERS_USING_BASE
+
 
 def build_learner(cfg):
     """Создать лирнер по ``cfg.model.learner``."""
