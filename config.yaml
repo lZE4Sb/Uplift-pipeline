@@ -25,7 +25,9 @@ data:
   stratify: true              # стратифицировать ли сплиты
   # конкретные имена колонок (должны совпадать с treatment_col/outcome_col)
   stratify_cols: [treatment, target]
-  pipeline: boosting          # в v1 поддерживается только boosting-препроцессинг
+  # linear   - impute(median)+StandardScaler для числовых (causal_forest, линейные)
+  # boosting - минимальная предобработка (числовые как есть, NaN native)
+  pipeline: linear            # boosting | linear
 
 #########  MODEL  ############
 # learner     - тип аплифт-модели:

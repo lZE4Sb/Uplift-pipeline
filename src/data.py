@@ -20,7 +20,7 @@ from sklearn.model_selection import (
     train_test_split,
 )
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OrdinalEncoder
+from sklearn.preprocessing import OrdinalEncoder, StandardScaler
 
 
 ##### TEMPORARY FUNCTION #####
@@ -125,19 +125,21 @@ def make_test_split(cfg, df):
 ##### PREPROCESSING #####
 
 def make_pipeline(cfg, df):
-    """Минимальный boosting-препроцессинг для признаков.
+    """Препроцессинг признаков; режим выбирается через ``data.pipeline``.
 
-    Важно: пайплайн НЕ использует outcome для кодирования (никакого
+    Ветки:
+      - ``boosting``: минимальная предобработка - числовые как есть (бустинги
+        переваривают NaN нативно), категориальные -> OrdinalEncoder;
+      - ``linear``: числовые -> SimpleImputer(median) -> StandardScaler
+        (масштаб нужен sklearn-nuisance моделям causal_forest и линейным),
+        категориальные -> OrdinalEncoder.
+
+    В обоих случаях пайплайн НЕ использует outcome для кодирования (никакого
     TargetEncoder), чтобы не было утечки целевой переменной.
 
-    Числовые пропуски заполняем медианой (SimpleImputer): boosting-модели NaN
-    переваривают и так, но econml-лирнеры (causal_forest/r/dr) на sklearn-
-    nuisance моделях падают на NaN, поэтому импутируем для всех.
-    Категориальные (object/string/category) кодируем ординально в целые числа
-    (это работает для XGBoost, LightGBM и CatBoost).
-
     Args:
-        cfg: OmegaConf config с ``data.treatment_col``, ``data.outcome_col``.
+        cfg: OmegaConf config с ``data.treatment_col``, ``data.outcome_col``,
+            ``data.pipeline`` (boosting | linear).
         df: DataFrame, по колонкам которого определяем признаки.
 
     Returns:
@@ -155,8 +157,22 @@ def make_pipeline(cfg, df):
     ]
     num_cols = [c for c in feature_cols if c not in cat_cols]
 
-    # числовые NaN -> медиана (нужно в т.ч. для econml-лирнеров, не терпящих NaN)
-    transformers = [('num', SimpleImputer(strategy='median'), num_cols)]
+    pipeline_mode = cfg.data.pipeline
+    if pipeline_mode == 'boosting':
+        # минимально: числовые без изменений (NaN бустинги обрабатывают сами)
+        num_transformer = 'passthrough'
+    elif pipeline_mode == 'linear':
+        # импутация + масштабирование (для sklearn-nuisance / линейных моделей)
+        num_transformer = Pipeline(steps=[
+            ('impute', SimpleImputer(strategy='median')),
+            ('scale', StandardScaler()),
+        ])
+    else:
+        raise ValueError(
+            f"Unknown data.pipeline '{pipeline_mode}'. "
+            "Available: 'boosting', 'linear'")
+
+    transformers = [('num', num_transformer, num_cols)]
     if cat_cols:
         # handle_unknown=-1: неизвестная категория в val/test не роняет transform.
         # encoded_missing_value=-2: пропуски получают отдельный код.

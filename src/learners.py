@@ -158,6 +158,7 @@ class CausalForestLearner:
     def fit(self, X, w, y, propensity=None, eval_set=None):
         # ленивый импорт: econml тянет numba и компилируется при первом вызове
         from econml.dml import CausalForestDML
+        from sklearn.linear_model import LogisticRegression, Ridge
 
         X = _as_array(X)
         w = np.asarray(w).ravel()
@@ -166,7 +167,15 @@ class CausalForestLearner:
         params = OmegaConf.to_container(
             self.cfg.learner.causal_forest.params, resolve=True)
 
-        self.model = CausalForestDML(discrete_treatment=True, **params)
+        # явные nuisance-модели: Ridge для отклика (закрытая форма, без итераций),
+        # LogisticRegression с большим max_iter для propensity (иначе lbfgs на
+        # полных данных не сходится за 100 итераций -> ConvergenceWarning).
+        self.model = CausalForestDML(
+            model_y=Ridge(alpha=1.0),
+            model_t=LogisticRegression(max_iter=1000),
+            discrete_treatment=True,
+            **params,
+        )
         self.model.fit(y, w, X=X)
         return self
 
