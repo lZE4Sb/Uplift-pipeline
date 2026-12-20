@@ -16,7 +16,7 @@ import time
 import pandas as pd
 from omegaconf import OmegaConf
 
-from main import run_pipeline
+from main import load_dataset, run_pipeline
 from src.learners import LEARNER_CLASSES, pipeline_for_learner
 from src.metrics import get_objective_metric
 
@@ -26,6 +26,9 @@ def run_benchmark(base_cfg):
     outcome_type = base_cfg.data.get('outcome_type', 'binary')
     # проверяем совместимость метрики с типом outcome до долгого поиска
     get_objective_metric(base_cfg)
+
+    # данные грузим один раз (feature engineering / CSV), переиспользуем между лирнерами
+    base_df = load_dataset(base_cfg)
 
     rows = []
     for learner in LEARNER_CLASSES:
@@ -38,7 +41,7 @@ def run_benchmark(base_cfg):
         cfg.data.pipeline = pipeline_for_learner(learner)
 
         t0 = time.time()
-        summary = run_pipeline(cfg)
+        summary = run_pipeline(cfg, df=base_df)
         dt = time.time() - t0
 
         row = {

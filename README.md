@@ -77,17 +77,26 @@
 X5 (Retail Hero):
 - сырые данные лежат локально в `data/x5/` (`uplift_train.csv.gz`, `clients.csv.gz`,
   `purchases.csv.gz`); `data/` в `.gitignore`;
-- `prepare_x5.py` собирает признаки → `data/train.csv`: покупки трактуются как
-  история (только до якоря), якорь `2019-03-19`, окна 30/60/90 дней и всё время
-  (кол-во чеков, сумма, средний чек, число товарных позиций; сумма/средний чек
-  считаются по уникальным чекам), плюс recency и демография/карта;
+- `src/feature_engineering.py` (датасет-специфичный) собирает признаки из сырых
+  таблиц X5: покупки трактуются как история (только до якоря), якорь `2019-03-19`,
+  окна 30/60/90 дней и всё время (кол-во чеков, сумма, средний чек, число товарных
+  позиций; сумма/средний чек считаются по уникальным чекам), плюс recency и
+  демография/карта;
 - `treatment` = `treatment_flg`, `target` — конкурсный.
+
+**Новый датасет:** перепиши `src/feature_engineering.py` (`build_features()` должна
+вернуть pandas DataFrame с индексом-id, колонками treatment/outcome и признаками)
+и оставь `data.use_feature_engineering: true`. Либо поставь `false` и просто положи
+готовый CSV в `paths.train_csv`.
 
 ---
 
 ### Как это работает
 
-1. **Данные** (`src/data.py`): `load_data → make_test_split → make_pipeline → create_splits`.
+1. **Данные**: `load_dataset → make_test_split → make_pipeline → create_splits`.
+   - `load_dataset` (`main.py`): при `data.use_feature_engineering: true` зовёт
+     `src.feature_engineering.build_features()` (сырые → признаки), иначе читает
+     CSV `paths.train_csv`; затем `validate_data` (treatment/outcome/id/типы).
    - `make_pipeline` — две ветки по `data.pipeline`:
      - `boosting`: числовые как есть (NaN native для бустингов), категориальные → `OrdinalEncoder`;
      - `linear`: числовые → `SimpleImputer(median)` → `StandardScaler`, категориальные → `OrdinalEncoder`.
@@ -138,6 +147,7 @@ C:\Users\user\.conda\envs\uplift_env\python.exe -m test
 - `data`:
   - `id_col` (или `null`), `treatment_col`, `outcome_col`;
   - `outcome_type`: `binary` | `continuous`;
+  - `use_feature_engineering`: `true` → `src/feature_engineering.build_features()` (сырые → признаки); `false` → читать `paths.train_csv`;
   - `test_size` (0 = без теста), `split_strategy` (`kfold` | `train_val`), `n_splits`, `val_size`;
   - `stratify`, `stratify_cols`;
   - `pipeline`: `boosting` | `linear` — **вручную** под лирнер (см. таблицу выше).

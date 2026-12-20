@@ -19,6 +19,9 @@ data:
   treatment_col: treatment    # колонка воздействия (0/1)
   outcome_col: target         # колонка отклика
   outcome_type: binary        # binary (0/1) | continuous
+  # true  -> данные собираются из сырых через src/feature_engineering.build_features()
+  # false -> читать готовый CSV из paths.train_csv
+  use_feature_engineering: true
   test_size: 0.2              # доля отложенного теста; 0 = без теста
   split_strategy: kfold       # kfold | train_val
   n_splits: 5                 # число фолдов для kfold

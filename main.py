@@ -121,8 +121,29 @@ def save_learner(cfg, learner):
 
 ##### PIPELINE RUN #####
 
-def run_pipeline(cfg):
+def load_dataset(cfg):
+    """Загрузить данные: через feature_engineering (сырые -> признаки) или из CSV.
+
+    ``data.use_feature_engineering``:
+      - true  -> ``src.feature_engineering.build_features()`` (сырые X5);
+      - false -> читать CSV ``paths.train_csv``.
+    """
+    if cfg.data.get('use_feature_engineering', False):
+        from src.feature_engineering import build_features
+        df = build_features()
+        if cfg.general.debug:
+            df = df.head(round(len(df) / 10))
+        return df
+    return load_data(cfg)
+
+
+def run_pipeline(cfg, df=None):
     """Полный прогон для одного конфига: данные -> study -> финальное обучение.
+
+    Args:
+        cfg: OmegaConf config.
+        df: опционально готовый DataFrame (тогда не грузим заново; используется
+            benchmark'ом, чтобы не пересобирать признаки на каждого лирнера).
 
     Returns:
         dict со сводкой: ``learner``, ``pipeline``, ``best_oof_value``,
@@ -131,7 +152,8 @@ def run_pipeline(cfg):
     seed_everything(cfg.general.seed)
 
     # --- DATA PREPARATION ---
-    df = load_data(cfg)
+    if df is None:
+        df = load_dataset(cfg)
     validate_data(cfg, df)
     df, test = make_test_split(cfg, df)
     pipeline = make_pipeline(cfg, df)

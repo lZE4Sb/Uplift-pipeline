@@ -1,6 +1,10 @@
-"""Build pipeline-ready features from X5 (RetailHero) data.
+"""Feature engineering for the X5 (RetailHero) dataset.
 
-Схема:
+**Датасет-специфичный модуль.** Для нового датасета перепиши `build_features()`
+так, чтобы она возвращала pandas DataFrame с индексом-id, колонками
+`treatment`/`outcome` (имена — как в config.data.*) и признаками.
+
+Схема для X5:
   - purchases трактуем как ИСТОРИЮ покупок (фичи), treatment/target — конкурсные.
   - Якорь = конец окна покупок (2019-03-19 00:00), фичи считаем назад от якоря;
     покупки после якоря отбрасываются (после фильтра по дате).
@@ -13,8 +17,6 @@
       mean_purchase - средний чек = sum_purchase / n_purchases,
       n_items       - число товарных позиций.
   - Дополнительно: recency (дней с последней покупки), демография/карта.
-
-Выход: data/train.csv (client_id, treatment, target, признаки).
 """
 
 from datetime import datetime, timedelta
@@ -27,10 +29,10 @@ OUT_PATH = 'data/train.csv'
 
 
 def build_features():
-    """Собрать таблицу клиент-признаков из таблиц X5.
+    """Собрать таблицу клиент-признаков X5 (pandas DataFrame, индекс = client_id).
 
-    Возвращает polars DataFrame со столбцами:
-        client_id, treatment, target,
+    Возвращает DataFrame со столбцами (кроме индекса client_id):
+        treatment, target,
         age, gender, card_age_days, redeemed_before_anchor,
         days_issue_to_redeem, days_since_last_purchase,
         {n_purchases,sum_purchase,mean_purchase,n_items}_{30,60,90,all}.
@@ -139,24 +141,16 @@ def build_features():
         + ['n_purchases_all', 'sum_purchase_all', 'mean_purchase_all', 'n_items_all']
     )
     features = features.select(order)
-    return features
+
+    # pandas DataFrame с client_id в индексе (контракт как у data.load_data)
+    return features.to_pandas().set_index('client_id')
 
 
 def main():
-    """Собрать признаки X5 и сохранить их в data/train.csv."""
+    """Standalone: собрать признаки X5 и сохранить их в data/train.csv."""
     features = build_features()
-    features.write_csv(OUT_PATH)
-
+    features.to_csv(OUT_PATH)
     print('saved', OUT_PATH, features.shape)
-    print('columns:', features.columns)
-    print('nulls per column:')
-    for c in features.columns:
-        n = features[c].null_count()
-        if n:
-            print(f'  {c}: {n}')
-    print('gender values:', features['gender'].value_counts().to_dicts())
-    print('treatment / target balance:')
-    print(features.select(['treatment', 'target']).mean())
 
 
 if __name__ == '__main__':

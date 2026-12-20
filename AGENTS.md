@@ -22,8 +22,9 @@ Uplift-пайплайн (оценка причинного эффекта treatm
 - Метрики: binary — qini/auuc/uplift_at_10; continuous — ate/uplift_at_10/uplift_auc.
 - Запуск: `python -m main` (study/train по `config.yaml`), `python benchmark.py`
   (сводка по всем лирнерам), `python -m test` (smoke).
-- Данные: CSV с `treatment_col`/`outcome_col`/признаками; для X5 признаки собирает
-  `prepare_x5.py`.
+- Данные: при `data.use_feature_engineering: true` сырые данные собираются через
+  `src/feature_engineering.build_features()` (X5; для нового датасета переписать
+  этот файл), иначе читается CSV `paths.train_csv`.
 - Подробности и troubleshooting — в `README.md`; накопленные уроки — в
   `.opencode/skills/best-practices/SKILL.md`.
 
