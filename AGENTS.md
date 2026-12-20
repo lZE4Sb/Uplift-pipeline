@@ -14,10 +14,18 @@
 
 ## Проект
 
-ML-пайплайн: оптимизация гиперпараметров (Optuna) и обучение
-XGBoost/LightGBM/CatBoost и Torch-моделей. Задачи: регрессия, бинарная
-и мультиклассовая классификация. Нужный конфиг переименовывается в
-`config.yaml`; запуск — `python -m main`.
+Uplift-пайплайн (оценка причинного эффекта treatment на outcome): подбор
+гиперпараметров (Optuna) + обучение, логирование в MLflow.
+- outcome: бинарный или непрерывный (`data.outcome_type`); treatment: бинарный (0/1).
+- 6 лирнеров: `t_learner`, `x_learner`, `class_transformation`, `causal_forest`,
+  `r_learner`, `dr_learner`; базовые эстимейторы — `lgbm`/`xgb`/`cat` (`src/boosting.py`).
+- Метрики: binary — qini/auuc/uplift_at_10; continuous — ate/uplift_at_10/uplift_auc.
+- Запуск: `python -m main` (study/train по `config.yaml`), `python benchmark.py`
+  (сводка по всем лирнерам), `python -m test` (smoke).
+- Данные: CSV с `treatment_col`/`outcome_col`/признаками; для X5 признаки собирает
+  `prepare_x5.py`.
+- Подробности и troubleshooting — в `README.md`; накопленные уроки — в
+  `.opencode/skills/best-practices/SKILL.md`.
 
 ## engram
 

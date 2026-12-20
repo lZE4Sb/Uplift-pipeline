@@ -54,6 +54,7 @@ def run_benchmark(base_cfg):
 
 
 def main():
+    """Прогнать бенчмарк по config.yaml: сводка в консоль + outputs/benchmark_summary.csv."""
     base_cfg = OmegaConf.load('config.yaml')
     result, out_path = run_benchmark(base_cfg)
     print('\nBenchmark summary:')

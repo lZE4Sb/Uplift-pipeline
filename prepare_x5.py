@@ -21,6 +21,17 @@ OUT_PATH = 'data/train.csv'
 
 
 def build_features():
+    """Собрать таблицу клиент-признаков из таблиц X5.
+
+    Возвращает polars DataFrame со столбцами:
+        client_id, treatment, target,
+        age, gender, card_age_days, redeemed_before_anchor,
+        days_issue_to_redeem, days_since_last_purchase,
+        {n,sum,mean}_purchase_{30,60,90,all}.
+
+    Признаки из purchases считаются только до ANCHOR (без утечки target),
+    дни без выкупа/покупок — сентинелы (-1 / 0).
+    """
     # --- 1. История покупок -> агрегаты по клиенту ---
     train = pl.read_csv('data/x5/uplift_train.csv.gz')
     train_ids = train.select('client_id')
@@ -105,6 +116,7 @@ def build_features():
 
 
 def main():
+    """Собрать признаки X5 и сохранить их в data/train.csv."""
     features = build_features()
     features.write_csv(OUT_PATH)
 

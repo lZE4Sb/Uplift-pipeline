@@ -1,49 +1,101 @@
 ### Uplift Pipeline
 
 Пайплайн для оптимизации гиперпараметров (Optuna) и обучения аплифт-моделей
-(оценка причинного эффекта воздействия treatment на отклик outcome).
+(оценка причинного эффекта воздействия `treatment` на отклик `outcome`).
 Логирование экспериментов — MLflow.
 
-Задача: **бинарный или непрерывный outcome** (`data.outcome_type`: binary | continuous),
-**бинарный treatment** (0/1).
+Поддерживаемые задачи:
+- **outcome**: бинарный (`0/1`) или непрерывный — задаётся `data.outcome_type`;
+- **treatment**: бинарный (`0/1`) *(мульти-рука — возможное расширение, см. Roadmap)*.
+
+---
 
 ### Модели (лирнеры)
 
-| learner | описание | реализация |
+| learner | описание | реализация | base.* | pipeline |
+|---|---|---|---|---|
+| `t_learner` | две модели отклика (treatment/control), `uplift = f1 − f0` | вручную на бустингах | да | boosting |
+| `x_learner` | модели отклика → псевдо-эффекты → 2 регрессора + propensity-взвешивание | вручную на бустингах | да | boosting |
+| `class_transformation` | revert-label `Z=(y==w)`, `uplift = 2·P(Z=1) − 1` (только binary) | вручную на бустингах | да | boosting |
+| `causal_forest` | Causal Forest (DML) с confidence intervals | обёртка `econml.CausalForestDML` | нет | linear |
+| `r_learner` | R-learner (ортогональная оценка, cross-fitting) | обёртка `econml.NonParamDML` | да | boosting |
+| `dr_learner` | DR-learner (doubly robust, cross-fitting) | обёртка `econml.DRLearner` | да | boosting |
+
+- `base_model` (`lgbm` | `xgb` | `cat`) — какой бустинг используется как базовый
+  эстимейтор (`src/boosting.py`). Для `causal_forest` он не используется (там
+  свои nuisance-модели), поэтому `base.*` для него в Optuna не тюнится.
+- Колонка **pipeline** — какой `data.pipeline` нужен лирнеру:
+  - `boosting` — минимальная предобработка (для бустинговых лирнеров);
+  - `linear` — impute+scale (нужен `causal_forest`: его nuisance-модели —
+    sklearn-линейные, которым нужны масштабированные признаки без NaN).
+- `cv` (фолды cross-fitting у econml-лирнеров) фиксируется в конфиге и в Optuna
+  не тюнится — это методологическая настройка, а не ёмкость модели.
+- У `t_learner`/`x_learner` роль модели отклика зависит от `outcome_type`:
+  классификатор для binary, регрессор для continuous.
+
+---
+
+### Метрики
+
+Реестр в `src/metrics.py` (`METRICS_BY_OUTCOME`), разведён по `data.outcome_type`
+(все метрики `maximize`):
+
+| outcome_type | метрика | смысл |
 |---|---|---|
-| `t_learner` | два классификатора (treatment/control), `uplift = P1 − P0` | вручную на базовых бустингах |
-| `x_learner` | классификаторы отклика → псевдо-эффекты → 2 регрессора + propensity-взвешивание | вручную на базовых бустингах |
-| `class_transformation` | revert-label `Z=(y==w)`, `uplift = 2·P(Z=1) − 1` | вручную на базовых бустингах |
-| `causal_forest` | Causal Forest (DML) с confidence intervals | обёртка над `econml.CausalForestDML` |
-| `r_learner` | R-learner (ортогональная оценка, cross-fitting) | обёртка над `econml.NonParamDML` |
-| `dr_learner` | DR-learner (doubly robust, cross-fitting) | обёртка над `econml.DRLearner` |
+| `binary` | `qini` | Qini coefficient (sklift) |
+| `binary` | `auuc` | AUUC (sklift) |
+| `binary` | `uplift_at_10` | uplift в топ-10% (sklift, strategy='overall') |
+| `continuous` | `ate` | средний эффект (разность средних treatment-control) |
+| `continuous` | `uplift_at_10` | разность средних в топ-10% по uplift-скору |
+| `continuous` | `uplift_auc` | средний uplift по префиксам 10%..100% по скору |
 
-Параметр `cv` (фолды cross-fitting у econml-лирнеров) фиксируется в конфиге и в
-Optuna не тюнится — это методологическая настройка, а не ёмкость модели.
+- Оптимизируемая метрика — `optuna.metric` (должна входить в набор для текущего
+  `outcome_type`; для binary по умолчанию `qini`, для continuous — напр. `uplift_at_10`).
+- Все метрики логируются в MLflow (OOF и test).
+- Qini-кривая (для binary) строится в `src/plots.py` и логируется в MLflow
+  (`plots/oof_qini_curve.png`, `plots/test_qini_curve.png`).
 
-Базовые эстимейторы (`base_model`): `lgbm` / `xgb` / `cat` — бустинги из `src/boosting.py`.
+---
 
-### Метрики и графики
+### Контракт данных
 
-Реестр в `src/metrics.py` (`METRICS_BY_OUTCOME`), разведён по `data.outcome_type`:
-- `binary`: `qini`, `auuc`, `uplift_at_10` (sklift, maximize);
-- `continuous`: `ate`, `uplift_at_10`, `uplift_auc` (разность средних treatment-control, maximize).
+Нужен CSV (`paths.train_csv`) со столбцами:
+- `treatment_col` — воздействие (`0/1`);
+- `outcome_col` — отклик (binary или continuous);
+- `id_col` (опционально) — id-колонка; при чтении становится **индексом**
+  (в признаки не попадает);
+- остальные колонки — признаки.
 
-Оптимизируемая метрика задаётся в `optuna.metric` (для binary по умолчанию `qini`,
-для continuous — например `uplift_at_10`); все метрики логируются в MLflow (OOF и test).
-Qini-кривая (для binary) строится в `src/plots.py` и логируется в MLflow.
+Важно:
+- `treatment`/`outcome` (и `fold`) никогда не попадают в X;
+- `data.stratify_cols` — **фактические имена колонок** (напр. `[treatment, target]`),
+  а не роли; непрерывные колонки автоматически биннятся в квантили для стратификации;
+- препроцессинг фитится только на train-части фолда (без утечки).
+
+X5 (Retail Hero):
+- сырые данные лежат локально в `data/x5/` (`uplift_train.csv.gz`, `clients.csv.gz`,
+  `purchases.csv.gz`); `data/` в `.gitignore`;
+- `prepare_x5.py` собирает признаки → `data/train.csv`: покупки трактуются как
+  история, якорь `2019-03-19`, окна 30/60/90 дней и всё время (кол-во покупок,
+  сумма, средний чек), плюс recency и демография/карта;
+- `treatment` = `treatment_flg`, `target` — конкурсный.
+
+---
 
 ### Как это работает
 
-1. Загрузка данных (`src/data.py`): `load_data → make_test_split → make_pipeline → create_splits`.
-   - Стратификация по комбинации колонок `data.stratify_cols`; при разреженности — ошибка.
-   - Treatment/outcome никогда не попадают в X; препроцессинг фитится только на train.
-2. Optuna (`result.mode.study`): для каждого trial — K-fold CV, обучение лирнера,
-   OOF uplift → Qini (objective). Тюнятся `base.*` (только для T/X/CT) и `learner.*`
-   (для causal_forest) параметры.
-3. Финальное обучение (`result.mode.train`): на полных данных с лучшими параметрами
-   (или из конфига, если study выключен), оценка на отложенном тесте, сохранение лирнера
-   (`joblib`) и логирование в MLflow.
+1. **Данные** (`src/data.py`): `load_data → make_test_split → make_pipeline → create_splits`.
+   - `make_pipeline` — две ветки по `data.pipeline`:
+     - `boosting`: числовые как есть (NaN native для бустингов), категориальные → `OrdinalEncoder`;
+     - `linear`: числовые → `SimpleImputer(median)` → `StandardScaler`, категориальные → `OrdinalEncoder`.
+2. **Optuna** (`result.mode.study`): для каждого trial — K-fold CV, обучение лирнера,
+   OOF uplift → метрика (`optuna.metric`). Тюнятся `base.*` (для лирнеров на бустингах,
+   включая `n_estimators`/`iterations`) и `learner.*` (`causal_forest`).
+3. **Финальное обучение** (`result.mode.train`): на полных данных с лучшими параметрами
+   (или из конфига, если study выключен), оценка на отложенном тесте, сохранение
+   лирнера (`joblib`) и логирование в MLflow.
+
+---
 
 ### Окружение и запуск
 
@@ -53,13 +105,20 @@ Qini-кривая (для binary) строится в `src/plots.py` и логи
 C:\Users\user\.conda\envs\uplift_env\python.exe -m pip install -r requirements.txt
 ```
 
-Запуск пайплайна:
+Запуск пайплайна (study и/или train по `config.yaml`):
 
 ```
 C:\Users\user\.conda\envs\uplift_env\python.exe -m main
 ```
 
-Smoke-тест (данные + метрики + базовые модели + лирнеры + objective):
+Бенчмарк всех лирнеров (сводка в консоль + `outputs/benchmark_summary.csv`,
+`data.pipeline` выбирается автоматически по лирнеру):
+
+```
+C:\Users\user\.conda\envs\uplift_env\python.exe benchmark.py
+```
+
+Smoke-тест (данные + метрики + базовые модели + лирнеры + objective + continuous):
 
 ```
 C:\Users\user\.conda\envs\uplift_env\python.exe -m test
@@ -67,32 +126,66 @@ C:\Users\user\.conda\envs\uplift_env\python.exe -m test
 
 Для быстрого старта в VS Code с этим окружением — `start.bat`.
 
+---
+
 ### Конфиг (`config.yaml`)
 
-- `general`: seed, debug (10% данных).
+- `general`: `seed`, `debug` (true → берётся 10% данных).
 - `paths`: `train_csv`, `output_dir`.
-- `data`: `id_col`, `treatment_col`, `outcome_col`, `outcome_type` (binary | continuous),
-  `test_size`, `split_strategy` (kfold | train_val), `n_splits`, `val_size`, `stratify`,
-  `stratify_cols`, `pipeline` (boosting — минимальная предобработка | linear — impute+scale).
-- `model`: `learner` (см. таблицу), `base_model` (lgbm | xgb | cat).
-- `base`: параметры базовых бустингов (params, es_rounds).
-- `learner`: собственные параметры лирнеров (только `causal_forest`).
+- `data`:
+  - `id_col` (или `null`), `treatment_col`, `outcome_col`;
+  - `outcome_type`: `binary` | `continuous`;
+  - `test_size` (0 = без теста), `split_strategy` (`kfold` | `train_val`), `n_splits`, `val_size`;
+  - `stratify`, `stratify_cols`;
+  - `pipeline`: `boosting` | `linear` — **вручную** под лирнер (см. таблицу выше).
+- `model`: `learner` (см. таблицу), `base_model` (`lgbm` | `xgb` | `cat`).
+- `base`: `es_rounds` + `params` базовых бустингов (lgbm/xgb/cat).
+- `learner`: собственные параметры лирнеров (`causal_forest.params`; `r_learner`/`dr_learner`.params.cv).
 - `optuna`: `enabled`, `n_trials`, `metric`, `timeout`, `save_study`.
 - `result.mode`: `study`, `train`.
 
-### Данные
+---
 
-Нужен CSV (`paths.train_csv`) с колонками `treatment_col`, `outcome_col` и признаками.
-Датасет X5 (Retail Hero) положен локально в `data/x5/` (сырые `.csv.gz`) и
-`data/x5_train.csv` (объединённые train+clients для обзора); `data/` в `.gitignore`.
+### Как расширять
 
-Признаки для X5 собираются скриптом `prepare_x5.py` → `data/train.csv`:
-покупки трактуются как история, якорь `2019-03-19`, окна 30/60/90 дней и всё время
-(кол-во покупок, сумма, средний чек), плюс recency и демография/карта.
+**Добавить лирнер:**
+1. класс с контрактом `__init__(cfg)`, `fit(X, w, y, propensity=None, eval_set=None)`,
+   `predict(X) -> np.ndarray` (1D uplift-скор);
+2. зарегистрировать в `LEARNER_CLASSES` (`src/learners.py`);
+3. если использует наши бустинги — добавить в `LEARNERS_USING_BASE`;
+4. указать пайплайн по умолчанию в `LEARNER_PIPELINE` (`causal_forest` → `linear`, иначе `boosting`);
+5. при наличии своих гиперпараметров — вернуть их в `suggest_learner_params` (префикс `learner.<name>.params.*`).
 
-### Ограничения v1 / что дальше
+**Добавить метрику:**
+- функция `fn(outcome, treatment, uplift, **kwargs) -> float` и запись в
+  `METRICS_BY_OUTCOME[outcome_type] = {'fn': fn, 'maximize': True}`.
+
+---
+
+### Troubleshooting (частые проблемы)
+
+- **`ValueError: Input contains NaN`** (econml-лирнеры: `causal_forest` и т.п.) —
+  их sklearn-nuisance модели не терпят NaN. Используй `pipeline: linear`
+  (impute+scale) или заполни NaN в данных.
+- **`ConvergenceWarning: lbfgs failed to converge`** (causal_forest) — logistic
+  propensity на немассштабированных признаках. Используй `pipeline: linear`
+  (в обёртке уже явные `Ridge`/`LogisticRegression(max_iter=1000)`).
+- **`CausalForestDML` ограничения:** `n_estimators` кратен `subforest_size` (4),
+  `max_samples ∈ (0, 0.5]` при `inference=True` (дефолт) — учтено в Optuna-пространстве.
+- **Низкий Qini на X5 (~0.01)** — это норма для этого датасета (слабый, слабо
+  гетерогенный uplift: ATE ≈ 3.3 п.п.); рычаг — более богатые признаки, а не код.
+- **DR-learner низкий на X5** — не баг: на синтетике с известным эффектом
+  он восстанавливает ATE на уровне остальных лирнеров.
+
+---
+
+### Ограничения / Roadmap
 
 - Число итераций базовых моделей (`n_estimators`/`iterations`) подбирается Optuna
-  напрямую по OOF Qini; встроенный early stopping не используется.
+  напрямую по OOF-метрике; встроенный early stopping не используется.
 - `class_transformation` поддерживает только бинарный outcome.
-- Мульти-рука, NN — на будущее.
+- **Возможные расширения (на будущее):**
+  - мульти-рука treatment (одна категориальная колонка, K рук);
+  - нейросетевые лирнеры (DragonNet/TARNet и т.п.);
+  - внешняя propensity-колонка — признана нецелесообразной (колонка не даёт
+    `P(w=1|X)` для новых X на инференсе; всё равно нужна модель), отложена.

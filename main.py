@@ -227,6 +227,7 @@ def run_pipeline(cfg):
 ##### MAIN #####
 
 def main():
+    """Запустить пайплайн по config.yaml (study и/или train) и вернуть сводку."""
     cfg = OmegaConf.load('config.yaml')
     summary = run_pipeline(cfg)
     return summary
