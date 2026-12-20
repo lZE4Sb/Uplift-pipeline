@@ -50,7 +50,9 @@
 | `continuous` | `uplift_auc` | средний uplift по префиксам 10%..100% по скору |
 
 - Оптимизируемая метрика — `optuna.metric` (должна входить в набор для текущего
-  `outcome_type`; для binary по умолчанию `qini`, для continuous — напр. `uplift_at_10`).
+  `outcome_type`; для binary — `qini | auuc | uplift_at_10`, для continuous —
+  `uplift_at_10 | uplift_auc`). `ate` — справочная (не зависит от uplift-скора,
+  как цель Optuna не используется).
 - Все метрики логируются в MLflow (OOF и test).
 - Qini-кривая (для binary) строится в `src/plots.py` и логируется в MLflow
   (`plots/oof_qini_curve.png`, `plots/test_qini_curve.png`).
@@ -76,8 +78,9 @@ X5 (Retail Hero):
 - сырые данные лежат локально в `data/x5/` (`uplift_train.csv.gz`, `clients.csv.gz`,
   `purchases.csv.gz`); `data/` в `.gitignore`;
 - `prepare_x5.py` собирает признаки → `data/train.csv`: покупки трактуются как
-  история, якорь `2019-03-19`, окна 30/60/90 дней и всё время (кол-во покупок,
-  сумма, средний чек), плюс recency и демография/карта;
+  история (только до якоря), якорь `2019-03-19`, окна 30/60/90 дней и всё время
+  (кол-во чеков, сумма, средний чек, число товарных позиций; сумма/средний чек
+  считаются по уникальным чекам), плюс recency и демография/карта;
 - `treatment` = `treatment_flg`, `target` — конкурсный.
 
 ---

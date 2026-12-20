@@ -1,10 +1,13 @@
-"""Benchmark: прогон Optuna+train по всем лирнерам на датасете из config.yaml.
+"""Benchmark: прогон Optuna+train по всем совместимым лирнерам на config.yaml.
 
 Для каждого лирнера:
   - копирует config.yaml, ставит model.learner,
   - авто-выбирает data.pipeline (causal_forest -> linear, остальные -> boosting),
   - запускает main.run_pipeline(cfg) (Optuna + финальное обучение + MLflow),
   - собирает сводку и пишет outputs/benchmark_summary.csv + печатает таблицу.
+
+Перед запуском проверяет совместимость optuna.metric с data.outcome_type.
+Для непрерывного outcome class_transformation пропускается (binary-only).
 """
 
 import os
@@ -15,12 +18,21 @@ from omegaconf import OmegaConf
 
 from main import run_pipeline
 from src.learners import LEARNER_CLASSES, pipeline_for_learner
+from src.metrics import get_objective_metric
 
 
 def run_benchmark(base_cfg):
-    """Прогнать все лирнеры; вернуть (DataFrame со сводкой, путь к CSV)."""
+    """Прогнать все совместимые лирнеры; вернуть (DataFrame со сводкой, путь к CSV)."""
+    outcome_type = base_cfg.data.get('outcome_type', 'binary')
+    # проверяем совместимость метрики с типом outcome до долгого поиска
+    get_objective_metric(base_cfg)
+
     rows = []
     for learner in LEARNER_CLASSES:
+        if outcome_type != 'binary' and learner == 'class_transformation':
+            print(f'[skip] {learner}: supports only binary outcome')
+            continue
+
         cfg = OmegaConf.create(OmegaConf.to_container(base_cfg, resolve=True))
         cfg.model.learner = learner
         cfg.data.pipeline = pipeline_for_learner(learner)
@@ -29,20 +41,21 @@ def run_benchmark(base_cfg):
         summary = run_pipeline(cfg)
         dt = time.time() - t0
 
-        tm = summary.get('test_metrics') or {}
-        rows.append({
+        row = {
             'learner': learner,
             'pipeline': cfg.data.pipeline,
-            'oof_qini': summary.get('best_oof_value'),
-            'test_qini': tm.get('qini'),
-            'test_auuc': tm.get('auuc'),
-            'test_uplift_at_10': tm.get('uplift_at_10'),
-            'seconds': round(dt, 1),
-            'best_params': str(summary.get('best_params')),
-        })
+            'objective_metric': cfg.optuna.metric,
+            'best_validation_score': summary.get('best_oof_value'),
+        }
+        for k, v in (summary.get('test_metrics') or {}).items():
+            row[f'test_{k}'] = v
+        row['seconds'] = round(dt, 1)
+        row['best_params'] = str(summary.get('best_params'))
+        rows.append(row)
+
         print(
-            f"[done] {learner}: oof_qini={summary.get('best_oof_value')}, "
-            f"time={dt:.1f}s"
+            f"[done] {learner}: {cfg.optuna.metric}="
+            f"{summary.get('best_oof_value')}, time={dt:.1f}s"
         )
 
     result = pd.DataFrame(rows)

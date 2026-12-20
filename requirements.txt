@@ -111,3 +111,4 @@ wrapt==2.5.2
 xgboost==3.2.0
 yarl==1.25.1
 zipp==4.1.2
+polars==2.0.0

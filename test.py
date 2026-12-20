@@ -28,6 +28,7 @@ from src.data import (
     make_test_split,
     prepare_data_by_folds,
     prepare_full_data,
+    validate_data,
 )
 from src.learners import build_learner, suggest_learner_params
 from src.metrics import (
@@ -389,6 +390,92 @@ def test_continuous_outcome(cfg):
     print('[ok] continuous outcome: metrics + t/x/causal_forest fit, CT raises')
 
 
+def test_train_val(cfg):
+    """train_val: одна непустая валидация, run_cv даёт прогноз на каждую её строку."""
+    from main import run_cv
+
+    c = _copy_cfg(cfg)
+    c.data.split_strategy = 'train_val'
+    c.data.val_size = 0.2
+    c.data.test_size = 0.0
+    df = make_synthetic_df(n=2000)
+    df = create_splits(c, df)
+    assert set(df['fold'].unique()) == {'train', 'val'}
+
+    n_val = int((df['fold'] == 'val').sum())
+    assert n_val > 0
+    pipeline = make_pipeline(c, df)
+    X_tr, w_tr, y_tr, X_va, w_va, y_va = prepare_data_by_folds(c, df, pipeline, 'val')
+    assert len(X_tr) + len(X_va) == len(df)
+    assert len(X_va) == n_val
+
+    c.model.learner = 't_learner'
+    c.base.lgbm.params.n_estimators = 30
+    oof_y, oof_w, oof_u = run_cv(c, df, pipeline)
+    assert len(oof_y) == len(oof_w) == len(oof_u) == n_val
+    print(f'[ok] train_val: train={len(X_tr)}, val={n_val}, oof={len(oof_u)}')
+
+
+def test_validate_data(cfg):
+    """validate_data ловит битые входные данные."""
+    df = make_synthetic_df(n=400)
+    validate_data(cfg, df)  # корректные данные проходят
+
+    def bad(name, mutate):
+        d = df.copy()
+        mutate(d)
+        try:
+            validate_data(cfg, d)
+        except ValueError:
+            return
+        raise AssertionError(f'validate_data should fail: {name}')
+
+    bad('treatment all zeros', lambda d: d.__setitem__('treatment', 0))
+
+    def _t_not_binary(d):
+        d['treatment'] = d['treatment'] + 1
+    bad('treatment not 0/1', _t_not_binary)
+
+    def _y_nan(d):
+        d['target'] = d['target'].astype(float)
+        d.loc[d.index[0], 'target'] = np.nan
+    bad('outcome NaN', _y_nan)
+
+    def _y_bad_binary(d):
+        d['target'] = d['target'].astype(int)
+        d.loc[d.index[0], 'target'] = 2
+    bad('binary outcome not 0/1', _y_bad_binary)
+
+    def _dup_id(d):
+        d.index = [d.index[0]] * len(d)
+    bad('duplicate id', _dup_id)
+    print('[ok] validate_data catches bad inputs')
+
+
+def test_continuous_objective(cfg):
+    """Полный objective на continuous outcome (без бинарной Qini-кривой)."""
+    import optuna
+    from main import objective
+
+    c = _copy_cfg(cfg)
+    c.data.outcome_type = 'continuous'
+    c.optuna.metric = 'uplift_at_10'
+    c.model.learner = 't_learner'
+    c.data.n_splits = 2
+    c.base.lgbm.params.n_estimators = 30
+    df = make_synthetic_continuous_df()
+    df = create_splits(c, df)
+    pipeline = make_pipeline(c, df)
+
+    study = optuna.create_study(direction='maximize')
+    study.optimize(
+        lambda t, c=c, df=df, pipeline=pipeline: objective(t, c, df, pipeline),
+        n_trials=1,
+    )
+    assert np.isfinite(study.best_value)
+    print(f'[ok] continuous objective (1 trial): uplift_at_10={study.best_value:.4f}')
+
+
 def main():
     cfg = OmegaConf.load('config.yaml')
     df = make_synthetic_df()
@@ -406,6 +493,9 @@ def main():
     test_suggest_learner_params(cfg)
     test_objective(cfg, df)
     test_continuous_outcome(cfg)
+    test_train_val(cfg)
+    test_validate_data(cfg)
+    test_continuous_objective(cfg)
 
     print('\nStage 4 smoke test passed.')
 

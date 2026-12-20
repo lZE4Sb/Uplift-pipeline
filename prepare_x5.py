@@ -2,10 +2,16 @@
 
 Схема:
   - purchases трактуем как ИСТОРИЮ покупок (фичи), treatment/target — конкурсные.
-  - Якорь = конец окна покупок (2019-03-19 00:00), фичи считаем назад от якоря.
-  - Окна: последние 30 / 60 / 90 дней и всё время (all).
-  - На окно: число покупок (уникальных transaction_id), сумма purchase_sum,
-    средний чек = сумма / число покупок.
+  - Якорь = конец окна покупок (2019-03-19 00:00), фичи считаем назад от якоря;
+    покупки после якоря отбрасываются (после фильтра по дате).
+  - Строка purchases = товарная позиция, а purchase_sum = сумма ВСЕГО чека.
+    Поэтому сначала сворачиваем к одному чеку (client_id, transaction_id), а
+    число позиций чека храним отдельным признаком n_items.
+  - Окна: последние 30 / 60 / 90 дней и всё время (all). На окно:
+      n_purchases   - число чеков,
+      sum_purchase  - сумма покупок (сумма чеков),
+      mean_purchase - средний чек = sum_purchase / n_purchases,
+      n_items       - число товарных позиций.
   - Дополнительно: recency (дней с последней покупки), демография/карта.
 
 Выход: data/train.csv (client_id, treatment, target, признаки).
@@ -27,7 +33,7 @@ def build_features():
         client_id, treatment, target,
         age, gender, card_age_days, redeemed_before_anchor,
         days_issue_to_redeem, days_since_last_purchase,
-        {n,sum,mean}_purchase_{30,60,90,all}.
+        {n_purchases,sum_purchase,mean_purchase,n_items}_{30,60,90,all}.
 
     Признаки из purchases считаются только до ANCHOR (без утечки target),
     дни без выкупа/покупок — сентинелы (-1 / 0).
@@ -36,10 +42,23 @@ def build_features():
     train = pl.read_csv('data/x5/uplift_train.csv.gz')
     train_ids = train.select('client_id')
 
+    # только покупки до якоря (кап для all-окна и recency)
     purch = (
         pl.scan_csv('data/x5/purchases.csv.gz', try_parse_dates=True)
         .select(['client_id', 'transaction_id', 'transaction_datetime', 'purchase_sum'])
         .join(train_ids.lazy(), on='client_id', how='semi')
+        .filter(pl.col('transaction_datetime') < pl.lit(ANCHOR))
+    )
+
+    # Сворачиваем товарные позиции в чеки: одна строка на (client_id, transaction_id).
+    # purchase_sum и дата внутри пары одинаковы; число позиций -> n_items.
+    checks = (
+        purch.group_by(['client_id', 'transaction_id'])
+        .agg(
+            pl.col('transaction_datetime').first(),
+            pl.col('purchase_sum').first(),
+            pl.len().alias('n_items'),
+        )
     )
 
     def in_window(days):
@@ -48,14 +67,17 @@ def build_features():
 
     agg_exprs = [pl.col('transaction_datetime').max().alias('last_purchase_dt')]
     for w in WINDOWS:
-        agg_exprs.append(pl.col('transaction_id').filter(in_window(w)).n_unique().alias(f'n_purchases_{w}'))
-        agg_exprs.append(pl.col('purchase_sum').filter(in_window(w)).sum().alias(f'sum_purchase_{w}'))
+        m = in_window(w)
+        agg_exprs.append(pl.col('transaction_id').filter(m).n_unique().alias(f'n_purchases_{w}'))
+        agg_exprs.append(pl.col('purchase_sum').filter(m).sum().alias(f'sum_purchase_{w}'))
+        agg_exprs.append(pl.col('n_items').filter(m).sum().alias(f'n_items_{w}'))
     agg_exprs.append(pl.col('transaction_id').n_unique().alias('n_purchases_all'))
     agg_exprs.append(pl.col('purchase_sum').sum().alias('sum_purchase_all'))
+    agg_exprs.append(pl.col('n_items').sum().alias('n_items_all'))
 
-    agg = purch.group_by('client_id').agg(agg_exprs).collect()
+    agg = checks.group_by('client_id').agg(agg_exprs).collect()
 
-    # средние чеки (где покупок не было — null) и recency
+    # средние чеки (где чеков не было — null) и recency
     mean_exprs = []
     for w in (*WINDOWS, 'all'):
         n, s = pl.col(f'n_purchases_{w}'), pl.col(f'sum_purchase_{w}')
@@ -91,8 +113,12 @@ def build_features():
         .join(agg, on='client_id', how='left')
     )
 
-    # клиенты без покупок в окне -> нули в count/sum (mean остаётся null)
-    zero_fill = [f'{p}_{w}' for w in (*WINDOWS, 'all') for p in ('n_purchases', 'sum_purchase')]
+    # клиенты без покупок в окне -> нули в count/sum/n_items (mean остаётся null)
+    zero_fill = [
+        f'{p}_{w}'
+        for w in (*WINDOWS, 'all')
+        for p in ('n_purchases', 'sum_purchase', 'n_items')
+    ]
     features = features.with_columns([pl.col(c).fill_null(0) for c in zero_fill])
 
     # NaN в days_issue_to_redeem = "не выкупался до якоря" -> сентинел -1.
@@ -109,7 +135,8 @@ def build_features():
         + [f'n_purchases_{w}' for w in WINDOWS]
         + [f'sum_purchase_{w}' for w in WINDOWS]
         + [f'mean_purchase_{w}' for w in WINDOWS]
-        + ['n_purchases_all', 'sum_purchase_all', 'mean_purchase_all']
+        + [f'n_items_{w}' for w in WINDOWS]
+        + ['n_purchases_all', 'sum_purchase_all', 'mean_purchase_all', 'n_items_all']
     )
     features = features.select(order)
     return features

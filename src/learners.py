@@ -197,6 +197,7 @@ class CausalForestLearner:
 
         params = OmegaConf.to_container(
             self.cfg.learner.causal_forest.params, resolve=True)
+        params.setdefault('random_state', int(self.cfg.general.seed))
 
         # явные nuisance-модели: Ridge для отклика (закрытая форма, без итераций),
         # LogisticRegression с большим max_iter для propensity (иначе lbfgs на
@@ -234,12 +235,14 @@ class RLearner:
 
         params = OmegaConf.to_container(
             self.cfg.learner.r_learner.params, resolve=True)
+        params.setdefault('random_state', int(self.cfg.general.seed))
 
         self.model = NonParamDML(
             model_y=build_base_model(self.cfg, 'regressor'),
             model_t=build_base_model(self.cfg, 'classifier'),
             model_final=build_base_model(self.cfg, 'regressor'),
             discrete_treatment=True,
+            allow_missing=True,   # бустинги NaN переваривают (econml по умолчанию запрещает NaN)
             **params,
         )
         self.model.fit(y, w, X=X)
@@ -269,11 +272,13 @@ class DRLearner:
 
         params = OmegaConf.to_container(
             self.cfg.learner.dr_learner.params, resolve=True)
+        params.setdefault('random_state', int(self.cfg.general.seed))
 
         self.model = EconmlDRLearner(
             model_propensity=build_base_model(self.cfg, 'classifier'),
             model_regression=build_base_model(self.cfg, 'regressor'),
             model_final=build_base_model(self.cfg, 'regressor'),
+            allow_missing=True,   # бустинги NaN переваривают (econml по умолчанию запрещает NaN)
             **params,
         )
         self.model.fit(y, w, X=X)

@@ -109,7 +109,10 @@ learner:
 optuna:
   enabled: true
   n_trials: 15
-  metric: qini                # имя метрики из реестра (этап 3)
+  # метрика-цель для Optuna (из реестра по outcome_type; ate не оптимизируем):
+  #   binary:     qini | auuc | uplift_at_10
+  #   continuous: uplift_at_10 | uplift_auc
+  metric: qini
   timeout: null               # сек, null = без лимита
   save_study: true
 

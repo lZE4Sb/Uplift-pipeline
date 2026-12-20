@@ -5,9 +5,6 @@ import random
 
 import numpy as np
 # import torch  # раскомментировать на этапе NN (torch не установлен в uplift_env)
-from omegaconf import OmegaConf
-
-cfg = OmegaConf.load('config.yaml')
 
 
 def seed_everything(seed):

@@ -107,6 +107,56 @@ def load_data(cfg):
     return df
 
 
+def validate_data(cfg, df):
+    """Базовая валидация входных данных перед обучением.
+
+    Проверяет: наличие колонок treatment/outcome (и их различие), уникальность
+    индекса/id, бинарность и обе группы treatment, отсутствие пропусков/
+    неконечных значений в outcome, бинарность outcome при ``outcome_type='binary'``.
+
+    Raises:
+        ValueError с понятным сообщением при нарушении.
+    """
+    treatment_col = cfg.data.treatment_col
+    outcome_col = cfg.data.outcome_col
+
+    if treatment_col == outcome_col:
+        raise ValueError(
+            f'treatment_col и outcome_col должны быть разными ({treatment_col!r})')
+
+    for col in (treatment_col, outcome_col):
+        if col not in df.columns:
+            raise ValueError(f'Колонка {col!r} не найдена в данных')
+
+    if not df.index.is_unique:
+        raise ValueError('Индекс/id содержит дубликаты')
+
+    w = df[treatment_col]
+    if w.isna().any():
+        raise ValueError(f'В {treatment_col!r} есть пропуски')
+    w_vals = set(pd.unique(w))
+    if not w_vals.issubset({0, 1}):
+        raise ValueError(
+            f'{treatment_col!r} должен быть бинарным (0/1), получено {sorted(w_vals)}')
+    if w_vals != {0, 1}:
+        raise ValueError(
+            f'Нужны обе группы treatment (0 и 1), есть только {sorted(w_vals)}')
+
+    y = df[outcome_col]
+    if y.isna().any():
+        raise ValueError(f'В {outcome_col!r} есть пропуски')
+    if not np.isfinite(y.to_numpy(dtype=float)).all():
+        raise ValueError(f'В {outcome_col!r} есть неконечные значения')
+
+    outcome_type = cfg.data.get('outcome_type', 'binary')
+    if outcome_type == 'binary':
+        y_vals = set(pd.unique(y))
+        if not y_vals.issubset({0, 1}):
+            raise ValueError(
+                f'Для binary outcome {outcome_col!r} должен быть 0/1, '
+                f'получено {sorted(y_vals)}')
+
+
 ##### TEST SPLIT #####
 
 def make_test_split(cfg, df):
@@ -256,6 +306,14 @@ def create_splits(cfg, df, col_name: str = 'fold') -> pd.DataFrame:
         raise ValueError(
             f"Unknown split_strategy '{split_strategy}'. "
             "Available: 'kfold', 'train_val'")
+
+    # Проверка, что все ожидаемые части разбиения непусты
+    expected = {'train', 'val'} if split_strategy == 'train_val' else set(range(n_splits))
+    actual = set(df[col_name].unique())
+    if actual != expected:
+        raise ValueError(
+            f'Разбиение {split_strategy} неполное: ожидались '
+            f'{sorted(map(str, expected))}, получены {sorted(map(str, actual))}')
 
     return df
 
