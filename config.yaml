@@ -35,7 +35,7 @@ data:
 # base_model  - какой бустинг используется как базовый эстимейтор внутри learner'а
 
 model:
-  learner: causal_forest      # t_learner | x_learner | class_transformation | causal_forest | r_learner | dr_learner
+  learner: t_learner      # t_learner | x_learner | class_transformation | causal_forest | r_learner | dr_learner
   base_model: lgbm            # lgbm | xgb | cat
 
 #########  BASE ESTIMATORS  ############

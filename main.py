@@ -114,10 +114,15 @@ def save_learner(cfg, learner):
     print(f'Learner saved: {model_path}')
 
 
-##### MAIN #####
+##### PIPELINE RUN #####
 
-def main():
-    cfg = OmegaConf.load('config.yaml')
+def run_pipeline(cfg):
+    """Полный прогон для одного конфига: данные -> study -> финальное обучение.
+
+    Returns:
+        dict со сводкой: ``learner``, ``pipeline``, ``best_oof_value``,
+        ``best_params``, ``test_metrics``.
+    """
     seed_everything(cfg.general.seed)
 
     # --- DATA PREPARATION ---
@@ -127,6 +132,8 @@ def main():
     df = create_splits(cfg, df)
 
     best_cfg = cfg
+    best_oof_value = None
+    best_params = {}
 
     # --- OPTUNA STUDY ---
     study_run = cfg.result.mode.study and cfg.optuna.enabled
@@ -162,10 +169,14 @@ def main():
 
         # финальный конфиг = базовый + лучшие параметры Optuna
         best_cfg = merge_trial_params(cfg, study.best_params)
+        best_oof_value = float(study.best_value)
+        best_params = dict(study.best_params)
         print(f'Best value: {study.best_value:.5f}')
         print(f'Best params: {study.best_params}')
     elif cfg.result.mode.study and not cfg.optuna.enabled:
         print('Optuna study disabled in config')
+
+    test_metrics = {}
 
     # --- FINAL TRAINING ---
     if cfg.result.mode.train:
@@ -203,6 +214,22 @@ def main():
                                name=cfg.model.learner)
 
             save_learner(best_cfg, learner)
+
+    return {
+        'learner': cfg.model.learner,
+        'pipeline': cfg.data.pipeline,
+        'best_oof_value': best_oof_value,
+        'best_params': best_params,
+        'test_metrics': test_metrics,
+    }
+
+
+##### MAIN #####
+
+def main():
+    cfg = OmegaConf.load('config.yaml')
+    summary = run_pipeline(cfg)
+    return summary
 
 
 if __name__ == '__main__':

@@ -270,10 +270,27 @@ LEARNERS_USING_BASE = {
     't_learner', 'x_learner', 'class_transformation', 'r_learner', 'dr_learner',
 }
 
+# Препроцессинг по умолчанию для каждого лирнера:
+# causal_forest использует sklearn-nuisance модели -> нужен масштаб (linear),
+# остальные (t/x/ct/r/dr) работают на бустингах -> минимальный boosting.
+LEARNER_PIPELINE = {
+    't_learner': 'boosting',
+    'x_learner': 'boosting',
+    'class_transformation': 'boosting',
+    'r_learner': 'boosting',
+    'dr_learner': 'boosting',
+    'causal_forest': 'linear',
+}
+
 
 def uses_base_estimator(cfg):
     """True, если лирнер использует базовый эстимейтор (и его параметры актуальны)."""
     return cfg.model.learner in LEARNERS_USING_BASE
+
+
+def pipeline_for_learner(learner):
+    """Препроцессинг по умолчанию для лирнера ('linear' | 'boosting')."""
+    return LEARNER_PIPELINE.get(learner, 'boosting')
 
 
 def build_learner(cfg):
